@@ -203,7 +203,7 @@ func runUninstall(o options) int {
 	}
 	if !o.silent {
 		if dir, ok := settingsDir(); ok && exists(dir) &&
-			ask("Also delete your gotm settings and flight recordings?\n\n"+dir, windows.MB_YESNO|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON2) == idYes {
+			ask("Also delete your gotm settings, app history and flight recordings?\n\n"+dir, windows.MB_YESNO|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON2) == idYes {
 			_ = os.RemoveAll(dir)
 		}
 	}

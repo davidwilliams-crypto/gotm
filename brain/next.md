@@ -1,5 +1,16 @@
 # Next
 
+## 0.9.14 (2026-12-26)
+- [?] Users, App history and Diagnostics pages, network rates, startup impact (internal/ui/insights.go, internal/metrics)
+- [?] Recovery window and launch routing (internal/ui/recovery.go, instance.go, internal/metrics/recovery.go)
+- [?] Wait chains and filtered minidumps (internal/metrics/wait_chain.go, app_minidump.go)
+- [?] Preview/release build modes and kit checks (build.ps1, tools/test-*.ps1, tools/setup/kit_test.go)
+- [?] Committed and merged to main
+- [ ] Push main to GitHub
+- [ ] Decide: publish 0.9.14 (`-Release` now needs a signing identity; see the Azure item below)
+- [ ] Not covered yet: clean-machine install, live uninstall, Explorer restart, full Narrator pass, mixed DPI, live UDP/IPv6 attribution
+- [ ] Decide on the three layouts in docs/interface-mockups.html
+
 ## Artwork (2026-11-14)
 - [?] New app icon at eight native sizes (internal/art, tools/genicon, winres)
 - [?] Sharp sidebar logo, placeholder for icon-less programs, Meridian table check boxes

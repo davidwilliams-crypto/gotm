@@ -4,6 +4,7 @@ package metrics
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/xml"
 	"fmt"
@@ -56,6 +57,10 @@ var regSources = []regSource{
 // ListStartup gathers registry Run entries, Startup-folder items and
 // logon/boot scheduled tasks, with their enabled state from StartupApproved.
 func ListStartup() []StartupItem {
+	items, _ := ReadStartup()
+	return items
+}
+func ReadStartup() ([]StartupItem, error) {
 	var out []StartupItem
 
 	for _, src := range regSources {
@@ -104,11 +109,12 @@ func ListStartup() []StartupItem {
 		}
 	}
 
-	out = append(out, logonTasks()...)
+	tasks, taskErr := logonTasks()
+	out = append(out, tasks...)
 	sort.SliceStable(out, func(i, j int) bool {
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
-	return out
+	return out, taskErr
 }
 
 // approvedState reads the 12-byte StartupApproved value Explorer/Task Manager
@@ -202,12 +208,16 @@ func runSchtasks(args ...string) error {
 // columns. (An earlier revision passed a stray positional "ONE" argument;
 // schtasks ignored it, but a task actually named ONE would have filtered the
 // whole listing to itself.)
-func logonTasks() []StartupItem {
-	out, err := hiddenCmd(system32("schtasks.exe"), "/query", "/xml").Output()
+func logonTasks() ([]StartupItem, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, system32("schtasks.exe"), "/query", "/xml")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
-		return nil
+		return nil, fmt.Errorf("scheduled task list unavailable")
 	}
-	return parseTaskXML(out)
+	return parseTaskXML(out), nil
 }
 
 type xmlTrigger struct {

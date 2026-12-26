@@ -152,3 +152,50 @@ warning for a while. Nothing more can be done about that from the build side.
   (step 6), or the profile name or account name in `signing.json` is wrong.
 - "Identity validation not completed": step 4 is still in progress; the
   profile cannot issue certificates until it is.
+
+
+## Verifying a release
+
+Use a clean checkout of the intended tag, such as `v0.9.13`. Keep real signing
+credentials outside the repository. These commands illustrate Azure signing.
+The certificate-store alternative uses `-SignThumbprint` in place of
+`-TrustedSigning -SigningConfig ...`.
+
+```powershell
+.\build.ps1 -Release -Version 0.9.13 -TrustedSigning -SigningConfig C:\Signing\gotm.json
+$revision = git rev-parse 'v0.9.13^{commit}'
+.\tools\test-release.ps1 -Kit .\dist\release\gotm-0.9.13 -Revision $revision
+```
+
+The release build requires tests and a clean matching tag. The kit verifier
+checks the manifest, the portable archive, both Windows versions, timestamped
+signatures, publisher agreement and both Go source revisions. Discard a kit
+if any step fails. The verifier requires Windows PowerShell or PowerShell
+on Windows and Go for the signed binary metadata.
+
+For a local unsigned preview, run `.\build.ps1 -Preview`. Its output goes in
+`dist\preview`. The preview checks require unsigned files. With tests enabled, the build also
+checks the portable archive is embedded byte-for-byte in the installer.
+It exercises upgrade, recovery with a missing executable, repair and uninstall
+in a temporary installation with test-only user registry keys.
+
+### Disposable Windows VM
+
+Use a clean x64 Windows test VM with administrator access. Copy the exact kit
+and `tools\test-release.ps1` into it. Confirm the expected publisher and
+obtain the release revision separately from the tag. In elevated PowerShell,
+run the verifier there with `-DisposableVM` and the full revision. For an
+unsigned locally built preview use `-UnsignedPreview -DisposableVM` instead.
+This option installs the kit silently, repeats installation, compares all
+installed file hashes, checks registration and the Start menu, then runs
+the packaged uninstaller. It refuses pre-existing GOTM installations,
+shortcuts and Task Manager routing. Revert the VM snapshot after a failure.
+
+For desktop recovery testing in the VM, start GOTM and navigate away from
+Processes. Launch `gotm.exe --task-manager` and check that the same window
+opens Processes. Suspend only the VM's GOTM process with a debugger and
+repeat the launch. The independent recovery window should appear in about
+four seconds. Use Run new task to open a harmless app, verify single-task
+termination and restore the VM desktop with Restart Explorer. Repeat with
+the shell absent and with a standard account. Test elevated network rates
+with a local transfer, then check the trace session closes on exit.

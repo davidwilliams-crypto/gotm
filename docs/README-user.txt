@@ -22,16 +22,44 @@ Portable:   unzip gotm-<version>-portable.zip anywhere and run gotm.exe.
 
 "Windows protected your PC"
 ---------------------------
-gotm is not code-signed, so Microsoft Defender SmartScreen may warn the first
-time it runs on a computer. Check that the file's SHA-256 matches the
-SHA256SUMS.txt you were given, then choose "More info" > "Run anyway".
-(For a downloaded zip you can also right-click it > Properties > Unblock
-before extracting.)
+Local previews are unsigned. For a signed release, check the publisher under
+Properties > Digital Signatures and verify the SHA-256 against the kit manifest
+from a trusted source. Stop if the publisher or checksum is unexpected.
 
 Using it
 --------
 - The sidebar lists the pages. Ctrl+1 … Ctrl+0 jump between them, Ctrl+F
-  searches the current page, F5 reloads it. Settings lists every shortcut.
+  searches the current page, F5 reloads it. Press Ctrl+Shift+U for Users,
+  Ctrl+Shift+H for App history and Ctrl+Shift+D for Diagnostics.
+- Ctrl+N opens Run new task. Quote a program path containing spaces. A task
+  launched from elevated GOTM inherits administrator rights. Ctrl+Shift+R
+  offers to restart Windows Explorer, including when the shell is missing.
+  Save file operations first. Explorer windows can close during a restart.
+- Ctrl+T toggles Always on top for this session. On Processes, F6 freezes
+  or resumes the list. F5 resumes it and requests a fresh reading. Recording
+  and alerts continue during a freeze. Choose the individual targets before
+  ending, suspending or resuming processes grouped by name.
+- Users shows Windows sessions. Double-click a row to inspect its processes.
+  Select All users on Processes to remove the session filter.
+- Network shows observed TCP and UDP bytes per second when Windows grants
+  trace access. The rate refreshes at most once per second. Short-lived
+  processes and buffered events can make totals differ from adapter rates.
+  An unavailable counter reads n/a. GPU shows the busiest engine per process.
+- Diagnostics lists unresponsive visible windows and recent Windows
+  Application errors and hangs. A suspended window can appear unresponsive.
+  Double-click a current hang to analyze its wait chain. On Processes,
+  right-click an individual app to inspect thread dependencies. Windows
+  may deny access to some threads. A blocked thread can be normal.
+- Save diagnostic minidump on the Processes context menu writes a filtered
+  stack snapshot under %LOCALAPPDATA%\gotm\Diagnostics. Use a standard
+  GOTM session and choose a visible, non-elevated desktop app you own.
+  Windows components are excluded. The app may pause briefly. Diagnostics
+  can include private data. They stay local until you delete them.
+- Startup impact shows the most recent recorded Windows slowdown in 30 days
+  for a matching executable. When available, a CPU estimate uses time seen
+  during the first minute after sign-in. Low is below 300 ms, medium is
+  300 to 1000 ms, and high exceeds 1000 ms. This estimate excludes disk I/O.
+  Unmatched entries show Not measured. Use F5 to refresh.
 - Flight Recorder starts stopped each time gotm launches. Select "Start
   recording" on its page, press Space on the chart, or click "REC off" in the
   status bar to begin. The disk-saving setting does not start recording.
@@ -41,10 +69,10 @@ Using it
 - Power & Freq shows clocks, drive health, GPU temperatures/clocks/power
   (NVIDIA and AMD, read from the graphics driver you already have) and, where
   Windows exposes it, CPU package power.
-  CPU die temperature needs a vendor sensor driver; gotm never installs one.
-  Optional sources: AMD Ryzen Master Monitoring SDK (Settings > AMD Ryzen
-  sensors, Ryzen CPUs only, run as administrator) or LibreHardwareMonitor with
-  its web server on 127.0.0.1:8085.
+  The optional AMD Ryzen Master Monitoring SDK can provide CPU readings
+  on Ryzen systems. Use Settings > AMD Ryzen sensors as administrator.
+  GOTM installs no sensor drivers. The LibreHardwareMonitor integration
+  is inactive in this build.
 - Accessibility: every page works with the keyboard alone (Tab, arrows,
   Enter), screen readers such as Narrator read the cards, charts captions and
   settings, and a Windows high-contrast theme is used as soon as it is on.
@@ -61,6 +89,12 @@ gotm's own routing before deleting its files. Other programs' replacements and
 launch filters are preserved; restore those through their own program first.
 Portable copies cannot enable replacement.
 
+If the running copy does not respond to a Task Manager launch within
+1.5 seconds, GOTM opens a separate recovery window. Other repeat launches
+wait up to four seconds. You can also run gotm.exe --recovery directly.
+It can refresh the task list, end an individual task, launch a program or
+restart Explorer without opening GOTM settings or recordings.
+
 If gotm cannot open, run this in an administrator PowerShell window (use your
 actual folder if you installed to a protected custom location):
   & 'C:\Program Files\gotm\uninstall.exe' /taskmanager=off
@@ -68,8 +102,17 @@ This also works if gotm.exe is missing.
 
 Privacy
 -------
-gotm makes no internet connections and collects nothing. The only network
-access is optional and local: reading LibreHardwareMonitor on 127.0.0.1.
+GOTM uses local Windows counters. The network meter collects byte counts by
+process ID. App history totals CPU time, I/O and network use observed while
+GOTM runs, including applications that have exited. Choose today, 7 days
+or 30 days by UTC calendar day. Last seen uses local time. Peak memory
+is the largest combined working set observed for one image path. Read
+and write totals include non-disk I/O. Older data may lack this split.
+GOTM can miss apps that start and exit between observations, and activity
+while GOTM is closed. Saving is off by default.
+Save 30 days stores daily totals, executable names and paths in
+%APPDATA%\gotm\app-history.json. Disabling saving leaves earlier data on
+disk. Clear history clears both live and saved totals.
 The Flight Recorder captures only after you start it manually for the current
 app session. It keeps its history in memory unless you turn on "Keep recording
 on disk" (stored in %APPDATA%\gotm). Saved history can be viewed before starting

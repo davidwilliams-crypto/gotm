@@ -186,11 +186,19 @@ func Descendants(root Target, procs []Proc) []Target {
 // KillTree ends exactly the processes in desc (as shown to the user), then
 // root. Each one is checked again before it is ended.
 func KillTree(root Target, desc []Target) error {
+	h, err := openTarget(root, windows.PROCESS_TERMINATE, "end", false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
 	var errs []error
-	for _, t := range append(append([]Target(nil), desc...), root) {
+	for _, t := range desc {
 		if err := KillProcess(t); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if err := windows.TerminateProcess(h, 1); err != nil {
+		errs = append(errs, friendly(err, "end", root))
 	}
 	return errors.Join(errs...)
 }

@@ -44,6 +44,8 @@ type pageDef struct {
 
 // App owns the main window and everything hanging off it.
 type App struct {
+	history        *metrics.AppHistory
+	diagnosticsJob singleFileJob
 	configWrites   *settingsWriter
 	settingResults settingsMailbox
 	ioClosing      atomic.Bool
@@ -60,7 +62,8 @@ type App struct {
 	right *walk.Composite // header + current page + footer, laid out by relayout()
 	tray  *walk.NotifyIcon
 
-	snap *metrics.Snapshot
+	pinned bool
+	snap   *metrics.Snapshot
 
 	pages []*pageDef
 	wraps []*walk.Composite // one container per page; only the current one is shown
@@ -72,13 +75,15 @@ type App struct {
 	procs    *procsTab
 	settings *settingsTab
 
-	updates    snapshotMailbox
-	alertText  string
-	alertSince map[int]int64
-	alertShown map[int]time.Time
-	localIP    string
-	ryzenOn    bool   // AMD SDK switch (HKLM, set by an administrator)
-	elevatedAs string // set when elevated as an account other than the signed-in user
+	updates      snapshotMailbox
+	lastAlertT   int64
+	lastAlertSeq uint64
+	alertText    string
+	alertSince   map[int]int64
+	alertShown   map[int]time.Time
+	localIP      string
+	ryzenOn      bool   // AMD SDK switch (HKLM, set by an administrator)
+	elevatedAs   string // set when elevated as an account other than the signed-in user
 
 	endSessionCB, prevMainProc uintptr // main-window hook for WM_ENDSESSION
 	pumpDone                   chan struct{}
@@ -119,6 +124,9 @@ const (
 	pgApps
 	pgDrivers
 	pgDisk
+	pgUsers
+	pgHistory
+	pgDiagnostics
 	pgSettings
 	pgCount
 )
@@ -127,7 +135,7 @@ const (
 var PageIDs = map[string]int{
 	"performance": pgPerformance, "processes": pgProcesses, "startup": pgStartup, "services": pgServices,
 	"power": pgPower, "recorder": pgRecorder, "connections": pgConnections, "apps": pgApps,
-	"drivers": pgDrivers, "disk": pgDisk, "settings": pgSettings,
+	"drivers": pgDrivers, "disk": pgDisk, "users": pgUsers, "history": pgHistory, "diagnostics": pgDiagnostics, "settings": pgSettings,
 }
 
 // Run builds the window and blocks until it is closed.
@@ -150,6 +158,8 @@ func Run(version string, store *config.Store, sampler *metrics.Sampler) error {
 		host: metrics.HostInfo{NumCPU: sampler.NumCPU(), Elevated: metrics.IsElevated(), Self: os.Getpid()}, alertSince: map[int]int64{}, alertShown: map[int]time.Time{},
 		sensors: metrics.NewSensorHubDeferred(),
 	}
+	a.history = metrics.NewAppHistory(store.File("app-history.json"), a.cfg.HistoryDisk)
+	defer a.history.Close()
 	a.rec = metrics.NewRecorder(3*time.Hour, 2*time.Second, store.File("recorder"))
 	a.ryzenOn = metrics.RyzenSDKEnabled()
 	startup := startStartup(metrics.ReadHostInfo, a.sensors.Initialize, func() (string, string) {
@@ -176,6 +186,9 @@ func Run(version string, store *config.Store, sampler *metrics.Sampler) error {
 	a.pages[pgApps] = &pageDef{id: "apps", title: "Installed Apps", subtitle: "Find installed software and open its installation folder.", glyph: "", pro: true, impl: newAppsPage(a)}
 	a.pages[pgDrivers] = &pageDef{id: "drivers", title: "Drivers", subtitle: "Inspect driver status, publisher and version.", glyph: "", pro: true, impl: newDriversPage(a)}
 	a.pages[pgDisk] = &pageDef{id: "disk", title: "Disk Space", subtitle: "Scan a folder to find its largest files and subfolders.", glyph: "", pro: true, impl: newDiskPage(a)}
+	a.pages[pgUsers] = &pageDef{id: "users", title: "Users", subtitle: "Inspect resource use by Windows session.", glyph: "\uE716", impl: newUsersTab(a)}
+	a.pages[pgHistory] = &pageDef{id: "history", title: "App history", subtitle: "Cumulative CPU time, I/O and network bytes by application.", glyph: "\uE81C", pro: true, impl: newHistoryTab(a)}
+	a.pages[pgDiagnostics] = &pageDef{id: "diagnostics", title: "Diagnostics", subtitle: "Inspect unresponsive windows and recent crashes.", glyph: "\uE946", pro: true, impl: newDiagnosticsTab(a)}
 	a.pages[pgSettings] = &pageDef{id: "settings", title: "Settings", subtitle: fmt.Sprintf("gotm %s", version), glyph: "", impl: a.settings}
 
 	a.side = newCanvasView(a.paintSidebar)
@@ -520,9 +533,25 @@ func startStartup(readHost func() metrics.HostInfo, initialize func(), extra fun
 	return out
 }
 
+// Retain only the scalar readings needed to evaluate an interrupted streak.
+// A long UI stall discards the old streak rather than inferring continuity.
+type alertPoint struct {
+	t                   int64
+	seq                 uint64
+	cpu, mem, disk, gpu float64
+	missing             metrics.Missing
+	gpuOK               bool
+}
+
+func (p alertPoint) snapshot() *metrics.Snapshot {
+	return &metrics.Snapshot{T: p.t, Sequence: p.seq, CPU: p.cpu, Mem: metrics.MemInfo{Percent: p.mem}, Disk: metrics.DiskInfo{Percent: p.disk}, GPU: metrics.GPUInfo{Percent: p.gpu, OK: p.gpuOK}, Missing: p.missing}
+}
+
 type snapshotUpdate struct {
-	snap *metrics.Snapshot
-	rows []metrics.SensorRow
+	prior []alertPoint
+	reset bool
+	snap  *metrics.Snapshot
+	rows  []metrics.SensorRow
 }
 
 // snapshotMailbox retains only the newest immutable UI payload while the UI is
@@ -536,6 +565,15 @@ type snapshotMailbox struct {
 func (m *snapshotMailbox) offer(v *snapshotUpdate) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if prev := m.pending; prev != nil && prev.snap != nil && !prev.snap.Pending {
+		s := prev.snap
+		if len(prev.prior) >= 256 {
+			v.reset = true
+		} else {
+			v.reset = prev.reset
+			v.prior = append(prev.prior, alertPoint{s.T, s.Sequence, s.CPU, s.Mem.Percent, s.Disk.Percent, s.GPU.Percent, s.Missing, s.GPU.OK})
+		}
+	}
 	m.pending = v
 	if m.queued {
 		return false
@@ -568,10 +606,20 @@ func (a *App) pump(startup <-chan startupInfo, initialHost metrics.HostInfo) {
 			default:
 			}
 			if update := a.updates.take(); update != nil {
-				a.onSnapshot(update.snap, update.rows)
+				a.presentUpdate(update)
 			}
 		})
 	})
+}
+
+func (a *App) presentUpdate(update *snapshotUpdate) {
+	if update.reset {
+		clear(a.alertSince)
+	}
+	for _, p := range update.prior {
+		a.advanceAlerts(p.snapshot(), false)
+	}
+	a.onSnapshot(update.snap, update.rows)
 }
 
 // Startup discovery must never gate live samples. The initial host is copied
@@ -599,6 +647,12 @@ func pumpSnapshots(samples <-chan *metrics.Snapshot, startup <-chan startupInfo,
 }
 
 func (a *App) prepareSnapshot(s *metrics.Snapshot, host metrics.HostInfo) *snapshotUpdate {
+	if s.Pending {
+		return &snapshotUpdate{snap: s}
+	}
+	if a.history != nil {
+		a.history.Add(s)
+	}
 	a.rec.Add(s)
 	return &snapshotUpdate{snap: s, rows: a.sensors.Update(s, host)}
 }
@@ -840,8 +894,7 @@ func (a *App) watchSystem() {
 		stallBeat.Store(time.Now().UnixMilli()) // the UI thread is alive
 		if activation != 0 && msg == activation {
 			// a second launch asked this instance to show itself
-			a.userPresent()
-			activateMainWindow(hwnd)
+			a.handleLaunch(hwnd, wp, lp)
 			return 0
 		}
 		if a.observeVisibility(hwnd, msg, wp, lp) { // minimize, hide, lock, display off
@@ -867,7 +920,7 @@ func (a *App) watchSystem() {
 	})
 	a.prevMainProc = win.SetWindowLongPtr(win.HWND(a.mw.Handle()), win.GWLP_WNDPROC, a.endSessionCB)
 	a.registerVisibility(win.HWND(a.mw.Handle()))
-	signalActivationReady() // second launches can stop knocking now
+
 }
 
 // retheme re-applies the palette after a system colour change. Owner-drawn

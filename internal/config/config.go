@@ -36,6 +36,7 @@ type Config struct {
 	TreeView       bool     `json:"treeView"`
 	HideSystemIdle bool     `json:"hideSystemIdle"`
 	Alerts         []Alert  `json:"alerts"`
+	HistoryDisk    bool     `json:"historyDisk,omitempty"`
 	RecorderDisk   bool     `json:"recorderDisk"`
 	RyzenSDK       bool     `json:"ryzenSdk,omitempty"` // obsolete: the switch now lives in HKLM\SOFTWARE\gotm (admin only)
 	WindowW        int      `json:"windowW"`
@@ -48,13 +49,15 @@ func Default() Config {
 	return Config{
 		RefreshMs:      1000,
 		HistorySeconds: 60,
-		Columns:        []string{"name", "pid", "cpu", "mem", "io", "gpu", "threads", "user"},
+		Columns:        []string{"name", "pid", "cpu", "mem", "io", "gpu", "network", "status", "threads", "user"},
 		SortKey:        "cpu",
 		SortDesc:       true,
 		HideSystemIdle: true,
 		Alerts: []Alert{
 			{Metric: "cpu", Above: 90, ForSeconds: 15, Enabled: false},
 			{Metric: "mem", Above: 90, ForSeconds: 30, Enabled: false},
+			{Metric: "disk", Above: 90, ForSeconds: 15},
+			{Metric: "gpu", Above: 90, ForSeconds: 15},
 		},
 		WindowW: 1400,
 		WindowH: 800,
@@ -97,6 +100,10 @@ func OpenAt(dir string) *Store {
 		b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 		loaded := Default()
 		if json.Unmarshal(b, &loaded) == nil {
+			// Upgrade only the legacy default. A saved custom column set stays intact.
+			if len(loaded.Alerts) == 2 && slices.Equal(loaded.Columns, []string{"name", "pid", "cpu", "mem", "io", "gpu", "threads", "user"}) {
+				loaded.Columns = Default().Columns
+			}
 			s.cfg = loaded
 		}
 	}
@@ -169,7 +176,7 @@ func sanitize(c Config) Config {
 		c.HistorySeconds = d.HistorySeconds
 	}
 	validColumns := map[string]bool{}
-	for _, k := range []string{"name", "pid", "ppid", "cpu", "mem", "private", "io", "gpu", "threads", "handles", "prio", "user", "session", "start", "path"} {
+	for _, k := range []string{"name", "pid", "ppid", "cpu", "mem", "private", "io", "gpu", "network", "status", "threads", "handles", "prio", "user", "session", "start", "path", "engine"} {
 		validColumns[k] = true
 	}
 	var cols []string
@@ -202,6 +209,9 @@ func sanitize(c Config) Config {
 		al.Above = math.Max(1, math.Min(100, al.Above))
 		al.ForSeconds = max(1, min(3600, al.ForSeconds))
 		alerts = append(alerts, al)
+	}
+	if len(alerts) == 2 && alerts[0].Metric == "cpu" && alerts[1].Metric == "mem" {
+		alerts = append(alerts, d.Alerts[2:]...)
 	}
 	c.Alerts = alerts
 	if c.WindowW < 640 || c.WindowW > 8000 {

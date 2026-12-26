@@ -647,18 +647,22 @@ func (h *SensorHub) collect(b *sensorBuilder, s *Snapshot, host HostInfo, freqs 
 	}
 
 	group("cpu.load", "Utilization", "load", 2)
-	val("cpu.load.total", "CPU Total", "load", 3, s.CPU, fPct)
-	for i, c := range s.Cores {
-		val(ids.idx("cpu.load.", i, ""), ids.idx("CPU Core #", i, ""), "load", 3, c, fPct)
-	}
+	if !s.CPUUnavailable {
+		val("cpu.load.total", "CPU Total", "load", 3, s.CPU, fPct)
+		for i, c := range s.Cores {
+			val(ids.idx("cpu.load.", i, ""), ids.idx("CPU Core #", i, ""), "load", 3, c, fPct)
+		}
 
+	}
 	// ---- memory ----
 	group("mem", "Memory", "mem", 1)
-	val("mem.load", "Memory Used", "mem", 2, s.Mem.Percent, fPct)
-	val("mem.used", "Memory Used (size)", "mem", 2, float64(s.Mem.Used), fData)
-	val("mem.avail", "Memory Available", "mem", 2, float64(s.Mem.Available), fData)
-	val("mem.commit", "Committed", "mem", 2, float64(s.Mem.CommitTotal), fData)
+	if !s.MemUnavailable {
+		val("mem.load", "Memory Used", "mem", 2, s.Mem.Percent, fPct)
+		val("mem.used", "Memory Used (size)", "mem", 2, float64(s.Mem.Used), fData)
+		val("mem.avail", "Memory Available", "mem", 2, float64(s.Mem.Available), fData)
+		val("mem.commit", "Committed", "mem", 2, float64(s.Mem.CommitTotal), fData)
 
+	}
 	// ---- GPU ----
 	for i := range s.GPUs {
 		g := &s.GPUs[i]
@@ -768,8 +772,12 @@ func (h *SensorHub) collect(b *sensorBuilder, s *Snapshot, host HostInfo, freqs 
 			group(id.load, "Utilization", "load", 2)
 			val(id.load0, "Active time", "load", 3, ds.Percent, fPct)
 			group(id.speed, "Speed", "net", 2)
-			val(id.speedR, "Read", "net", 3, ds.ReadBps, fRate)
-			val(id.speedW, "Write", "net", 3, ds.WriteBps, fRate)
+			if !ds.ReadUnavailable {
+				val(id.speedR, "Read", "net", 3, ds.ReadBps, fRate)
+			}
+			if !ds.WriteUnavailable {
+				val(id.speedW, "Write", "net", 3, ds.WriteBps, fRate)
+			}
 		}
 		if d.HasSMART {
 			health := "Healthy"

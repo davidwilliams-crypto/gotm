@@ -23,15 +23,17 @@ import (
 
 // RecProc is one process in a recorded sample.
 type RecProc struct {
-	PID  uint32  `json:"pid"`
-	Name string  `json:"name"`
-	CPU  float64 `json:"cpu"`
-	Mem  uint64  `json:"mem"`
+	CPUUnavailable bool    `json:"cpuUnavailable,omitempty"`
+	PID            uint32  `json:"pid"`
+	Name           string  `json:"name"`
+	CPU            float64 `json:"cpu"`
+	Mem            uint64  `json:"mem"`
 }
 
 // RecSample is one moment of the flight recording: the headline numbers plus
 // the processes that were busiest, so a spike can be explained afterwards.
 type RecSample struct {
+	Missing
 	T              int64     `json:"t"`
 	CPU            float64   `json:"cpu"`
 	Mem            float64   `json:"mem"`
@@ -122,7 +124,7 @@ func (r *Recorder) Persist() bool { r.mu.RLock(); defer r.mu.RUnlock(); return r
 
 // Add records a snapshot if enabled and the interval has elapsed.
 func (r *Recorder) Add(s *Snapshot) {
-	if s == nil {
+	if s == nil || s.Pending {
 		return
 	}
 	r.mu.Lock()
@@ -145,7 +147,7 @@ func (r *Recorder) Add(s *Snapshot) {
 	}
 	r.last = s.T
 
-	rs := RecSample{T: s.T, CPU: s.CPU, Mem: round1(s.Mem.Percent), GPU: s.GPU.Percent,
+	rs := RecSample{Missing: s.Missing, T: s.T, CPU: s.CPU, Mem: round1(s.Mem.Percent), GPU: s.GPU.Percent,
 		GPUUnavailable: !s.GPU.OK,
 		DiskP:          s.Disk.Percent, DiskBps: s.Disk.ReadBps + s.Disk.WriteBps, NetBps: s.Net.RxBps + s.Net.TxBps}
 	rs.Top = topProcs(s.Procs)
@@ -302,13 +304,15 @@ func topProcs(procs []Proc) []RecProc {
 		if procs[i].PID == 0 {
 			continue
 		}
-		insert(cpu[:], &nc, i, func(a, b int) bool { return procs[a].CPU > procs[b].CPU })
+		if !procs[i].CPUUnavailable {
+			insert(cpu[:], &nc, i, func(a, b int) bool { return procs[a].CPU > procs[b].CPU })
+		}
 		insert(mem[:], &nm, i, func(a, b int) bool { return procs[a].Mem > procs[b].Mem })
 	}
 	out := make([]RecProc, 0, nc+nm)
 	add := func(idx int) {
 		p := procs[idx]
-		out = append(out, RecProc{PID: p.PID, Name: p.Name, CPU: p.CPU, Mem: p.Mem})
+		out = append(out, RecProc{CPUUnavailable: p.CPUUnavailable, PID: p.PID, Name: p.Name, CPU: p.CPU, Mem: p.Mem})
 	}
 	for _, idx := range cpu[:nc] {
 		add(idx)
@@ -592,13 +596,17 @@ func ExportSamplesCSV(path string, samples []RecSample) error {
 			if i > 0 {
 				top += "; "
 			}
-			top += fmt.Sprintf("%s(%d) %.1f%%", p.Name, p.PID, p.CPU)
+			if p.CPUUnavailable {
+				top += fmt.Sprintf("%s(%d) n/a", p.Name, p.PID)
+			} else {
+				top += fmt.Sprintf("%s(%d) %.1f%%", p.Name, p.PID, p.CPU)
+			}
 		}
 		_ = w.Write([]string{
 			time.UnixMilli(s.T).Format("2006-01-02 15:04:05"),
-			strconv.FormatFloat(s.CPU, 'f', 1, 64), strconv.FormatFloat(s.Mem, 'f', 1, 64),
-			recordedGPUCSV(s), strconv.FormatFloat(s.DiskP, 'f', 1, 64),
-			strconv.FormatFloat(s.DiskBps, 'f', 0, 64), strconv.FormatFloat(s.NetBps, 'f', 0, 64), csvCell(top),
+			recordedCSV(s.CPU, s.CPUUnavailable, 1), recordedCSV(s.Mem, s.MemUnavailable, 1),
+			recordedGPUCSV(s), recordedCSV(s.DiskP, s.DiskUnavailable, 1),
+			recordedCSV(s.DiskBps, s.DiskRateUnavailable, 0), recordedCSV(s.NetBps, s.NetUnavailable, 0), csvCell(top),
 		})
 	}
 	w.Flush()
@@ -633,4 +641,11 @@ func csvCell(s string) string {
 		return "'" + s
 	}
 	return s
+}
+
+func recordedCSV(v float64, missing bool, prec int) string {
+	if missing {
+		return ""
+	}
+	return strconv.FormatFloat(v, 'f', prec, 64)
 }

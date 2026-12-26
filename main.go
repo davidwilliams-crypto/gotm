@@ -19,7 +19,7 @@ import (
 )
 
 // version is overridden at build time: -ldflags "-X main.version=1.2.3".
-var version = "0.9.10-dev"
+var version = "0.9.14-dev"
 
 func init() {
 	// Take the current directory out of the DLL search path (the classic
@@ -55,8 +55,12 @@ func main() {
 	// One gotm per session: a second launch (Ctrl+Shift+Esc while the Task
 	// Manager replacement routes here, a stray shortcut) activates the running
 	// window instead of racing it for config and recording files.
-	if !ui.GuardSingleInstance() {
-		return
+	if !opts.recovery {
+		primary, recovery := ui.ClaimLaunch(ui.StartTab)
+		if !primary && !recovery {
+			return
+		}
+		opts.recovery = recovery
 	}
 
 	// Walk requires InitApp to be the first toolkit call, on the main goroutine.
@@ -65,6 +69,19 @@ func main() {
 		os.Exit(1)
 	}
 
+	if opts.recovery {
+		runRecovery()
+		return
+	}
+	if err := runPrimary(); err != nil {
+		ui.ReleaseSingleInstance()
+		msg, _ := windows.UTF16PtrFromString("GOTM could not start. Opening recovery.\n\n" + err.Error())
+		_, _ = windows.MessageBox(0, msg, nil, windows.MB_ICONERROR)
+		runRecovery()
+	}
+}
+
+func runPrimary() error {
 	store := config.Open()
 	c := store.Get()
 
@@ -72,15 +89,23 @@ func main() {
 	defer stop()
 
 	sampler := metrics.NewSampler(c.RefreshMs, c.HistorySeconds)
+	if err := sampler.StartNetwork(); err == nil {
+		defer sampler.StopNetwork()
+	}
 	go sampler.Run(ctx)
 
-	if err := ui.Run(version, store, sampler); err != nil {
-		walk.MsgBox(nil, "gotm", "gotm could not start:\n\n"+err.Error(), walk.MsgBoxIconError)
-		os.Exit(1)
+	return ui.Run(version, store, sampler)
+}
+
+func runRecovery() {
+	if err := ui.RunRecovery(); err != nil {
+		msg, _ := windows.UTF16PtrFromString("GOTM recovery could not start. " + err.Error())
+		_, _ = windows.MessageBox(0, msg, nil, windows.MB_ICONERROR)
 	}
 }
 
 type launchOptions struct {
+	recovery    bool
 	showVersion bool
 	tab         string
 	probe       string
@@ -96,9 +121,10 @@ func parseLaunchOptions(args []string) (launchOptions, error) {
 	}
 	var opts launchOptions
 	flags := flag.NewFlagSet("gotm", flag.ContinueOnError)
+	flags.BoolVar(&opts.recovery, "recovery", false, "open a separate recovery window")
 	flags.BoolVar(&opts.showVersion, "version", false, "print version and exit")
 	flags.BoolVar(&opts.taskManager, "task-manager", false, "open Processes when launched as the Windows Task Manager replacement")
-	flags.StringVar(&opts.tab, "tab", "", "page to open: performance, processes, startup, services, power, recorder, connections, apps, drivers, disk, settings (default: the page open when gotm last closed)")
+	flags.StringVar(&opts.tab, "tab", "", "page to open: performance, processes, startup, services, power, recorder, connections, apps, drivers, disk, users, history, diagnostics, settings (default: the page open when gotm last closed)")
 	flags.StringVar(&opts.probe, "ryzen-probe", "", "diagnostic: start the AMD Ryzen Monitoring SDK inside this process and write the result to FILE (run as administrator)")
 	err := flags.Parse(args)
 	if err == nil && opts.taskManager {

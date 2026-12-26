@@ -19,6 +19,7 @@ const (
 
 // Row is one displayed line: a process, or a group of same-named processes.
 type Row struct {
+	MixedSession, MixedPath bool
 	Proc
 	Key       string   // stable identity used to restore the selection
 	PIDs      []uint32 // every process this row stands for
@@ -337,6 +338,7 @@ func (b *RowBuilder) buildGroups(procs []Proc, q string, cmp func(a, b *Row) int
 			r.Proc = Proc{Name: p.Name, Path: p.Path, User: p.User, Prio: p.Prio, PID: p.PID, Session: p.Session}
 			r.Key, r.fold = key, &e.fold
 		}
+		r.mergeIdentity(p)
 		r.PIDs = append(r.PIDs, p.PID)
 		r.Starts = append(r.Starts, p.Start)
 		r.Count++
@@ -344,6 +346,11 @@ func (b *RowBuilder) buildGroups(procs []Proc, q string, cmp func(a, b *Row) int
 		r.Mem += p.Mem
 		r.Private += p.Private
 		r.IO += p.IO
+		r.Network += p.Network
+		r.Hung = r.Hung || p.Hung
+		r.NetworkUnavailable = r.NetworkUnavailable || p.NetworkUnavailable
+		r.IOUnavailable = r.IOUnavailable || p.IOUnavailable
+		r.CPUUnavailable = r.CPUUnavailable || p.CPUUnavailable
 		r.GPU = minF(100, r.GPU+p.GPU)
 		r.GPUUnavailable = r.GPUUnavailable || p.GPUUnavailable
 		r.Threads += p.Threads
@@ -354,11 +361,36 @@ func (b *RowBuilder) buildGroups(procs []Proc, q string, cmp func(a, b *Row) int
 	return rows
 }
 
+func (r *Row) mergeIdentity(p *Proc) {
+	if r.Count == 0 {
+		r.Start, r.PPID, r.GPUEngine = p.Start, p.PPID, p.GPUEngine
+		return
+	}
+	r.Start, r.PPID, r.GPUEngine = 0, 0, ""
+	if p.User != r.User {
+		r.User = "Mixed"
+		r.fold = nil
+	}
+	if p.Session != r.Session {
+		r.MixedSession = true
+	}
+	if p.Path != r.Path {
+		r.Path = ""
+		r.MixedPath = true
+		r.fold = nil
+	}
+	if p.Prio != r.Prio {
+		r.Prio = "Mixed"
+	}
+}
+
 type subtotal struct {
-	cpu, io, gpu     float64
-	mem, private     uint64
-	threads, handles uint32
-	gpuUnavailable   bool
+	net                               float64
+	cpuMissing, ioMissing, netMissing bool
+	cpu, io, gpu                      float64
+	mem, private                      uint64
+	threads, handles                  uint32
+	gpuUnavailable                    bool
 }
 
 func grow[T any](s []T, n int) []T {
@@ -493,7 +525,7 @@ type treeBuild struct {
 func (t *treeBuild) build(i int32, depth int) subtotal {
 	t.seen[i] = true
 	p := &t.procs[t.b.ids[i]]
-	agg := subtotal{cpu: p.CPU, io: p.IO, gpu: p.GPU, mem: p.Mem, private: p.Private,
+	agg := subtotal{net: p.Network, ioMissing: p.IOUnavailable, cpuMissing: p.CPUUnavailable, netMissing: p.NetworkUnavailable, cpu: p.CPU, io: p.IO, gpu: p.GPU, mem: p.Mem, private: p.Private,
 		threads: p.Threads, handles: p.Handles, gpuUnavailable: p.GPUUnavailable}
 	desc := 0
 	base := t.cs[i]
@@ -505,6 +537,10 @@ func (t *treeBuild) build(i int32, depth int) subtotal {
 		t.kids[base+t.nsel[i]] = c // selected children, compacted in order
 		t.nsel[i]++
 		agg.cpu += ca.cpu
+		agg.net += ca.net
+		agg.netMissing = agg.netMissing || ca.netMissing
+		agg.ioMissing = agg.ioMissing || ca.ioMissing
+		agg.cpuMissing = agg.cpuMissing || ca.cpuMissing
 		agg.mem += ca.mem
 		agg.private += ca.private
 		agg.io += ca.io
@@ -526,6 +562,9 @@ func (t *treeBuild) build(i int32, depth int) subtotal {
 		r.CPU, r.Mem, r.Private, r.IO = agg.cpu, agg.mem, agg.private, agg.io
 		r.GPU, r.Threads, r.Handles = agg.gpu, agg.threads, agg.handles
 		r.GPUUnavailable = agg.gpuUnavailable
+		r.GPUEngine = ""
+		r.Network = agg.net
+		r.NetworkUnavailable, r.IOUnavailable, r.CPUUnavailable = agg.netMissing, agg.ioMissing, agg.cpuMissing
 	}
 	return agg
 }

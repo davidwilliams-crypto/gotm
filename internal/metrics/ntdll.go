@@ -68,6 +68,7 @@ type rawProc struct {
 	WorkingSet uint64
 	Private    uint64
 	Pagefile   uint64
+	ReadBytes  uint64
 	IOBytes    uint64 // read + write transfer bytes (cumulative)
 }
 
@@ -136,7 +137,8 @@ func parseProcessesInto(b []byte, out []rawProc, prev map[uint32]prevProc) []raw
 		rp.WorkingSet = le.Uint64(p[offWorkingSet:])
 		rp.Pagefile = le.Uint64(p[offPagefile:])
 		rp.Private = le.Uint64(p[offPrivatePage:])
-		rp.IOBytes = le.Uint64(p[offReadXfer:]) + le.Uint64(p[offWriteXfer:])
+		rp.ReadBytes = le.Uint64(p[offReadXfer:])
+		rp.IOBytes = rp.ReadBytes + le.Uint64(p[offWriteXfer:])
 
 		if old, ok := prev[rp.PID]; ok && old.name != "" && old.create == rp.CreateTime {
 			rp.Name = old.name

@@ -23,8 +23,11 @@ type (
 
 // shortcutHelp is shown on the Settings page; keep it in step with setupShortcuts.
 var shortcutHelp = [][2]string{
-	{"Ctrl+1 … Ctrl+9, Ctrl+0", "Go to a page, in sidebar order"},
+	{"Ctrl+1 … Ctrl+9, Ctrl+0", "Open one of the first ten pages"},
 	{"Ctrl+,", "Settings"},
+	{"Ctrl+Shift+U / H / D", "Users / App history / Diagnostics"},
+	{"Ctrl+N / Ctrl+Shift+R", "Run new task / restart Explorer"},
+	{"Ctrl+T / F6", "Always on top / freeze or resume Processes"},
 	{"Ctrl+F", "Search the current page"},
 	{"Ctrl+C", "Copy the selected row (tables)"},
 	{"Esc", "Clear the search"},
@@ -64,7 +67,10 @@ func (r *keyRouter) OnPreTranslate(msg *win.MSG) bool {
 	key, mods := walk.Key(msg.WParam), walk.ModifiersDown()
 	for _, k := range r.keys {
 		if k.key == key && k.mods == mods && (k.guard == nil || k.guard()) {
-			k.fn()
+			// Ignore auto-repeat for commands that open dialogs or flip toggles.
+			if msg.LParam&(1<<30) == 0 {
+				k.fn()
+			}
 			return true
 		}
 	}
@@ -106,8 +112,19 @@ func (a *App) setupShortcuts() {
 		add(walk.ModControl, k, func() { a.navigate(page) })
 		add(walk.ModControl, walk.KeyNumpad0+walk.Key((i+1)%10), func() { a.navigate(page) })
 	}
+	add(walk.ModControl|walk.ModShift, walk.KeyU, func() { a.navigate(pgUsers) })
+	add(walk.ModControl|walk.ModShift, walk.KeyH, func() { a.navigate(pgHistory) })
+	add(walk.ModControl|walk.ModShift, walk.KeyD, func() { a.navigate(pgDiagnostics) })
 	add(walk.ModControl, walk.KeyOEMComma, func() { a.navigate(pgSettings) })
 	add(walk.ModControl, walk.KeyF, a.focusSearch)
+	add(walk.ModControl, walk.KeyN, func() { newTask(a.mw) })
+	add(walk.ModControl|walk.ModShift, walk.KeyR, func() { restartDesktop(a.mw) })
+	add(walk.ModControl, walk.KeyT, a.procs.togglePin)
+	add(0, walk.KeyF6, func() {
+		if a.cur == pgProcesses && a.pages[pgProcesses].initialized {
+			a.procs.toggleFreeze()
+		}
+	})
 	// Copy-row must not swallow the search box's own text copy, so it stands
 	// down while an edit control has focus.
 	r.keys = append(r.keys, shortcut{mods: walk.ModControl, key: walk.KeyC, fn: a.copyRows, guard: focusNotEdit})
