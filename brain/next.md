@@ -6,7 +6,7 @@
 - [?] Wait chains and filtered minidumps (internal/metrics/wait_chain.go, app_minidump.go)
 - [?] Preview/release build modes and kit checks (build.ps1, tools/test-*.ps1, tools/setup/kit_test.go)
 - [?] Committed and merged to main
-- [ ] Push main to GitHub
+- [?] Push main to GitHub
 - [ ] Decide: publish 0.9.14 (`-Release` now needs a signing identity; see the Azure item below)
 - [ ] Not covered yet: clean-machine install, live uninstall, Explorer restart, full Narrator pass, mixed DPI, live UDP/IPv6 attribution
 - [ ] Decide on the three layouts in docs/interface-mockups.html

@@ -1,7 +1,7 @@
 ## Objective
 gotm is your own Windows task manager in Go: a native Win32 application (no browser, no local server) over a metrics core that reads the system directly. Built clean-room, using TMOG only as a feature-category and design inspiration.
 
-## Status (2026-12-26) — 0.9.14 work committed and merged to main (local; not pushed, not released)
+## Status (2026-12-26) — 0.9.14 work committed and merged to main and pushed (not released)
 - Latest published release is still v0.9.12. 0.9.13 and 0.9.14 exist only as unsigned local previews in dist\preview\.
 - New: Users, App history and Diagnostics pages; per-process network rates (elevated Windows trace); wait-chain inspection and filtered minidumps; Startup impact; Run new task, Restart Explorer, Always on top and freeze; disk and GPU alerts.
 - New: separate recovery window (`gotm.exe --recovery`), opened when the running copy does not answer a Task Manager launch within 1.5 s or when startup fails.
