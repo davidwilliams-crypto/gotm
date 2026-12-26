@@ -7,7 +7,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"golang.org/x/sys/windows"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -79,6 +81,12 @@ func (s Store) queryCommand(command string) (State, error) {
 // Enable installs routing only when no foreign Debugger or path filtering is
 // configured. All writes use REG_SZ and preserve other values and subkeys.
 func (s Store) Enable(exe string) error {
+	unlock, lockErr := lockRouting()
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
+
 	command, err := DebuggerCommand(exe)
 	if err != nil {
 		return err
@@ -98,45 +106,58 @@ func (s Store) Enable(exe string) error {
 	if state.Owned {
 		return nil
 	}
-	// Reaching the write means no Debugger existed; writeDebuggerChecked
-	// restores that absence if a concurrent administrator's value lands in
-	// the check-to-write window instead of silently destroying it.
-	if err := writeDebuggerChecked(k, command, "", false); err != nil {
+	if err := writeDebuggerChecked(k, command); err != nil {
 		return fmt.Errorf("enable Task Manager replacement: %w", err)
 	}
 	return nil
 }
 
-// writeDebuggerChecked sets Debugger and verifies the write landed on an
-// unchanged key. Registry values have no compare-and-swap: if a concurrent
-// writer's value was overwritten, the pre-write state (absent, or the previous
-// owner) is restored best-effort and an error reports the race instead of a
-// silent loss.
-func writeDebuggerChecked(k registry.Key, command, previous string, hadPrevious bool) error {
-	if err := k.SetStringValue("Debugger", command); err != nil {
+// This synchronizes GOTM, setup and uninstall across Windows sessions.
+// Registry writes by other software cannot be made atomic with our checks.
+func lockRouting() (func(), error) {
+	name, _ := windows.UTF16PtrFromString("Global\\gotm.routing.v1")
+	h, err := windows.CreateMutex(nil, false, name)
+	if err != nil && err != windows.ERROR_ALREADY_EXISTS {
+		return nil, err
+	}
+	runtime.LockOSThread()
+	status, err := windows.WaitForSingleObject(h, 5000)
+	if err != nil || (status != windows.WAIT_OBJECT_0 && status != windows.WAIT_ABANDONED) {
+		runtime.UnlockOSThread()
+		_ = windows.CloseHandle(h)
+		return nil, errors.New("another Task Manager routing change is in progress")
+	}
+	return func() { _ = windows.ReleaseMutex(h); runtime.UnlockOSThread(); _ = windows.CloseHandle(h) }, nil
+}
+
+func writeDebuggerChecked(k registry.Key, command string) error {
+	return setAndVerify(func() error { return k.SetStringValue("Debugger", command) }, func() (State, error) { return queryKey(k, command) })
+}
+
+func setAndVerify(write func() error, read func() (State, error)) error {
+	if err := write(); err != nil {
 		return err
 	}
-	after, err := queryKey(k, command)
+	after, err := read()
 	if err != nil {
-		return nil // cannot verify further; the write itself succeeded
+		return fmt.Errorf("could not verify Task Manager replacement: %w", err)
 	}
-	if after.Owned {
-		return nil
+	if !after.Owned || after.Conflict {
+		return errors.New("another writer changed Task Manager routing during verification. The current value was left untouched")
 	}
-	if hadPrevious {
-		if err := k.SetStringValue("Debugger", previous); err != nil {
-			return fmt.Errorf("another administrator changed the Task Manager replacement at the same moment, and putting the earlier value back failed: %w", err)
-		}
-	} else if err := k.DeleteValue("Debugger"); err != nil {
-		return fmt.Errorf("another administrator changed the Task Manager replacement at the same moment, and removing our value failed: %w", err)
-	}
-	return errors.New("another administrator changed the Task Manager replacement at the same moment; the earlier value was put back — try again")
+	return nil
 }
 
 // Restore removes only this executable's exact owned Debugger. A foreign
 // replacement is a no-op, including routing to a newer installation. An owned
 // Debugger can be removed even if an independent UseFilter value has changed.
 func (s Store) Restore(exe string) error {
+	unlock, lockErr := lockRouting()
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
+
 	command, err := DebuggerCommand(exe)
 	if err != nil {
 		return err
@@ -172,6 +193,12 @@ func (s Store) Restore(exe string) error {
 // made; in particular absent/foreign routing is left untouched. The reverse
 // call can conditionally roll back an installation metadata failure.
 func (s Store) Retarget(oldExe, newExe string) (bool, error) {
+	unlock, lockErr := lockRouting()
+	if lockErr != nil {
+		return false, lockErr
+	}
+	defer unlock()
+
 	oldCommand, err := DebuggerCommand(oldExe)
 	if err != nil {
 		return false, err
@@ -204,7 +231,7 @@ func (s Store) Retarget(oldExe, newExe string) (bool, error) {
 	if ownsCommand(state.Command, newCommand) {
 		return false, nil
 	}
-	if err := writeDebuggerChecked(k, newCommand, state.Command, true); err != nil {
+	if err := writeDebuggerChecked(k, newCommand); err != nil {
 		return false, fmt.Errorf("retarget Task Manager replacement: %w", err)
 	}
 	return true, nil

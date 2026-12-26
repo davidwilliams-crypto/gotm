@@ -368,8 +368,7 @@ func TestGPUReaderSteadyStateAllocations(t *testing.T) {
 	}
 }
 
-// GPUByPID must equal the old separate pass: per process, the busiest engine
-// type summed over displayed adapters only.
+// Use the busiest individual engine on a displayed adapter.
 func TestGPUByPIDSinglePass(t *testing.T) {
 	static := []gpuStatic{{id: "0X00000000_0X00000001", name: "a"}, {id: "0X00000000_0X00000002", name: "b"},
 		{id: "0X00000000_0X00000003", name: "soft", software: true}}
@@ -385,7 +384,7 @@ func TestGPUByPIDSinglePass(t *testing.T) {
 	var sc gpuScratch
 	byPID := map[uint32]float64{}
 	sc.build(static, eng, nil, nil, nil, nil, byPID)
-	if byPID[7] != 50 || byPID[9] != 100 || len(byPID) != 2 {
+	if byPID[7] != 40 || byPID[9] != 80 || sc.pidEngine[7] != "a · Copy #1" || len(byPID) != 2 {
 		t.Fatalf("GPUByPID = %v", byPID)
 	}
 	if _, ok := sc.unknown["0X00000000_0X00000099"]; !ok {

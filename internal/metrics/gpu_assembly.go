@@ -113,6 +113,7 @@ func engineRank(n string) int {
 // gpuInstInfo is one PDH instance name, parsed once. PDH instance strings are
 // interned per counter, so lookups by name hash an existing string.
 type gpuInstInfo struct {
+	adapter, label string
 	gpuInst
 	ok     bool
 	hasPID bool // "pid_<n>_…" with a valid PID: a per-process instance
@@ -249,11 +250,6 @@ type gpuProcKey struct {
 	pid  uint32
 }
 
-type gpuPIDTypKey struct {
-	pid uint32
-	typ string
-}
-
 type gpuMemAcc struct{ ded, shr uint64 }
 
 type gpuEngRow struct {
@@ -267,17 +263,17 @@ type gpuEngRow struct {
 // cleared, not reallocated, every sample. Everything the result references
 // is freshly allocated: snapshots are published and must never change.
 type gpuScratch struct {
-	parse    gpuParseCache
-	index    map[string]int // adapter ID -> position in the result; -1 hidden (software)
-	sums     map[gpuEngKey]float64
-	procTyp  map[gpuProcTypKey]float64
-	procBest map[gpuProcKey]float64
-	mem      map[gpuProcKey]gpuMemAcc
-	pidTyp   map[gpuPIDTypKey]float64
-	unknown  map[string]struct{} // LUIDs in PDH that the inventory does not list
-	drivers  map[string]string   // NVIDIA driver display strings
-	engs     []gpuEngRow
-	counts   []int
+	parse     gpuParseCache
+	index     map[string]int // adapter ID -> position in the result; -1 hidden (software)
+	sums      map[gpuEngKey]float64
+	procTyp   map[gpuProcTypKey]float64
+	procBest  map[gpuProcKey]float64
+	mem       map[gpuProcKey]gpuMemAcc
+	pidEngine map[uint32]string
+	unknown   map[string]struct{} // LUIDs in PDH that the inventory does not list
+	drivers   map[string]string   // NVIDIA driver display strings
+	engs      []gpuEngRow
+	counts    []int
 }
 
 func (sc *gpuScratch) reset() {
@@ -287,7 +283,7 @@ func (sc *gpuScratch) reset() {
 		sc.procTyp = map[gpuProcTypKey]float64{}
 		sc.procBest = map[gpuProcKey]float64{}
 		sc.mem = map[gpuProcKey]gpuMemAcc{}
-		sc.pidTyp = map[gpuPIDTypKey]float64{}
+		sc.pidEngine = map[uint32]string{}
 		sc.unknown = map[string]struct{}{}
 		sc.drivers = map[string]string{}
 	}
@@ -296,7 +292,7 @@ func (sc *gpuScratch) reset() {
 	clear(sc.procTyp)
 	clear(sc.procBest)
 	clear(sc.mem)
-	clear(sc.pidTyp)
+	clear(sc.pidEngine)
 	clear(sc.unknown)
 	sc.engs = sc.engs[:0]
 }
@@ -310,7 +306,7 @@ func buildGPUs(static []gpuStatic, eng, ded, shr, pded, pshr []PDHInstanceValue)
 }
 
 // build is buildGPUs reusing sc's working memory. When byPID is non-nil it is
-// cleared and filled with each process's busiest engine type summed across
+// cleared and filled with each process's busiest individual engine across
 // the displayed adapters (the process table's GPU column), in the same pass.
 func (sc *gpuScratch) build(static []gpuStatic, eng, ded, shr, pded, pshr []PDHInstanceValue, byPID map[uint32]float64) []GPUAdapter {
 	sc.reset()
@@ -360,6 +356,7 @@ func (sc *gpuScratch) build(static []gpuStatic, eng, ded, shr, pded, pshr []PDHI
 		return i
 	}
 
+	clear(byPID)
 	// engines: sum across processes per (adapter, engine index, type), cap 100
 	for _, it := range eng {
 		e := sc.parse.lookup(it.Instance)
@@ -373,10 +370,20 @@ func (sc *gpuScratch) build(static []gpuStatic, eng, ded, shr, pded, pshr []PDHI
 		out[ai].HasUtilization = true
 		sc.sums[gpuEngKey{e.luid, e.eng, e.typ}] += it.Value
 		if e.pid != 0 {
-			sc.procTyp[gpuProcTypKey{e.luid, e.pid, e.typ}] += it.Value
+			k := gpuProcTypKey{e.luid, e.pid, e.typ}
+			sc.procTyp[k] = max(sc.procTyp[k], it.Value)
 		}
 		if byPID != nil && e.hasPID {
-			sc.pidTyp[gpuPIDTypKey{e.pid, e.typ}] += it.Value
+			if v, ok := byPID[e.pid]; !ok || it.Value > v {
+				byPID[e.pid] = min(it.Value, 100)
+				if it.Value > 0 {
+					if e.label == "" || e.adapter != out[ai].Name {
+						e.adapter = out[ai].Name
+						e.label = e.adapter + " · " + e.typ + " #" + itoa(uint32(e.eng))
+					}
+					sc.pidEngine[e.pid] = e.label
+				}
+			}
 		}
 	}
 	for k, v := range sc.sums {
@@ -514,19 +521,6 @@ func (sc *gpuScratch) build(static []gpuStatic, eng, ded, shr, pded, pshr []PDHI
 		})
 	}
 
-	if byPID != nil {
-		clear(byPID)
-		for k, v := range sc.pidTyp {
-			if cur, ok := byPID[k.pid]; !ok || v > cur {
-				byPID[k.pid] = v
-			}
-		}
-		for pid, v := range byPID {
-			if v > 100 {
-				byPID[pid] = 100
-			}
-		}
-	}
 	return out
 }
 

@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"fmt"
 	"hash/maphash"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ func colDefs() []colDef {
 			},
 			cmp: func(a, b *metrics.Row) int { return cmp.Compare(a.PPID, b.PPID) }},
 		{key: "cpu", title: "CPU", width: 76, numeric: true,
-			text: func(r *metrics.Row) string { return pct(r.CPU) },
+			text: func(r *metrics.Row) string { return readingPct(r.CPU, r.CPUUnavailable) },
 			cmp:  func(a, b *metrics.Row) int { return cmpFloat(a.CPU, b.CPU) },
 			heat: func(r *metrics.Row, _ uint64) float64 { return r.CPU / 30 }},
 		{key: "mem", title: "Memory", width: 96, numeric: true,
@@ -70,6 +71,9 @@ func colDefs() []colDef {
 			cmp:  func(a, b *metrics.Row) int { return cmp.Compare(a.Private, b.Private) }},
 		{key: "io", title: "I/O", width: 100, numeric: true,
 			text: func(r *metrics.Row) string {
+				if r.IOUnavailable {
+					return "n/a"
+				}
 				if r.IO == 0 {
 					return "0"
 				}
@@ -91,6 +95,21 @@ func colDefs() []colDef {
 				}
 				return r.GPU / 40
 			}},
+		{key: "status", title: "Window status", width: 134, text: func(r *metrics.Row) string {
+			if r.Hung {
+				return "Not responding"
+			}
+			return ""
+		}, cmp: func(a, b *metrics.Row) int {
+			if a.Hung == b.Hung {
+				return 0
+			}
+			if a.Hung {
+				return 1
+			}
+			return -1
+		}},
+		{key: "network", title: "Network", width: 110, numeric: true, text: func(r *metrics.Row) string { return readingRate(r.Network, r.NetworkUnavailable) }, cmp: func(a, b *metrics.Row) int { return cmpFloat(a.Network, b.Network) }},
 		{key: "threads", title: "Threads", width: 70, numeric: true,
 			text: func(r *metrics.Row) string { return strconv.FormatUint(uint64(r.Threads), 10) },
 			cmp:  func(a, b *metrics.Row) int { return cmp.Compare(a.Threads, b.Threads) }},
@@ -104,8 +123,13 @@ func colDefs() []colDef {
 			text: func(r *metrics.Row) string { return r.User },
 			cmp:  func(a, b *metrics.Row) int { return strings.Compare(a.UserFold(), b.UserFold()) }},
 		{key: "session", title: "Session", width: 66, numeric: true,
-			text: func(r *metrics.Row) string { return strconv.FormatUint(uint64(r.Session), 10) },
-			cmp:  func(a, b *metrics.Row) int { return cmp.Compare(a.Session, b.Session) }},
+			text: func(r *metrics.Row) string {
+				if r.MixedSession {
+					return "Mixed"
+				}
+				return strconv.FormatUint(uint64(r.Session), 10)
+			},
+			cmp: func(a, b *metrics.Row) int { return cmp.Compare(a.Session, b.Session) }},
 		{key: "start", title: "Started", width: 150,
 			text: func(r *metrics.Row) string {
 				if r.Start == 0 {
@@ -115,8 +139,14 @@ func colDefs() []colDef {
 			},
 			cmp: func(a, b *metrics.Row) int { return cmp.Compare(a.Start, b.Start) }},
 		{key: "path", title: "Image path", width: 380,
-			text: func(r *metrics.Row) string { return r.Path },
-			cmp:  func(a, b *metrics.Row) int { return strings.Compare(a.PathFold(), b.PathFold()) }},
+			text: func(r *metrics.Row) string {
+				if r.MixedPath {
+					return "Mixed"
+				}
+				return r.Path
+			},
+			cmp: func(a, b *metrics.Row) int { return strings.Compare(a.PathFold(), b.PathFold()) }},
+		{key: "engine", title: "GPU engine", width: 225, text: func(r *metrics.Row) string { return r.GPUEngine }, cmp: func(a, b *metrics.Row) int { return strings.Compare(a.GPUEngine, b.GPUEngine) }},
 	}
 }
 
@@ -147,6 +177,9 @@ func (m *procModel) text(row, col int) string {
 	}
 	r := &m.rows[row]
 	s := m.cols[col].text(r)
+	if m.cols[col].key == "name" && r.Count > 1 && (r.MixedPath || r.MixedSession || r.User == "Mixed") {
+		s += "  · Mixed"
+	}
 	if m.cols[col].key == "name" && m.layout == metrics.LayoutTree {
 		glyph := "   "
 		switch {
@@ -206,9 +239,29 @@ func (m *procModel) Sort(col int, order walk.SortOrder) error {
 // cmp orders rows by the sorted column, ties by PID ascending in either
 // direction (rows with equal keys then keep snapshot order).
 func (m *procModel) cmp() func(a, b *metrics.Row) int {
-	c := m.cols[m.sortCol].cmp
+	col := m.cols[m.sortCol]
+	c := col.cmp
+	missing := func(r *metrics.Row) bool {
+		switch col.key {
+		case "cpu":
+			return r.CPUUnavailable
+		case "io":
+			return r.IOUnavailable
+		case "network":
+			return r.NetworkUnavailable
+		case "gpu":
+			return r.GPUUnavailable
+		}
+		return false
+	}
 	desc := m.sortOrder == walk.SortDescending
 	return func(a, b *metrics.Row) int {
+		if left, right := missing(a), missing(b); left != right {
+			if left {
+				return 1
+			}
+			return -1
+		}
 		v := c(a, b)
 		if desc {
 			v = -v
@@ -252,7 +305,10 @@ func (m *procModel) cellColors(row, col, selected int) (bg, fg walk.Color) {
 				bg = blend(T.Accent, bg, 0.05+0.30*a)
 			}
 		}
-		if m.cols[col].key == "cpu" && m.rows[row].CPU >= 50 {
+		if m.cols[col].key == "status" && m.rows[row].Hung {
+			fg = T.Bad
+		}
+		if m.cols[col].key == "cpu" && m.rows[row].CPU >= 50 && !m.rows[row].CPUUnavailable {
 			fg = T.Warn
 		}
 		if m.rows[row].Collapsed && m.cols[col].numeric {
@@ -290,10 +346,14 @@ func (m *procModel) rowID(row int) uint64 {
 // ---- tab -------------------------------------------------------------------
 
 type procsTab struct {
-	app   *App
-	model *procModel
-	tv    *walk.TableView
-	root  *walk.Composite
+	sessionFilter string
+	allUsers      *button
+	frozen        *metrics.Snapshot
+	bFreeze, bPin *button
+	app           *App
+	model         *procModel
+	tv            *walk.TableView
+	root          *walk.Composite
 
 	filter *walk.LineEdit
 	count  *walk.Label
@@ -364,6 +424,19 @@ func (t *procsTab) build() decl.Widget {
 	t.bExpand = newButton("Expand all", "\uE70D", 104, t.expandAll)
 	t.bFold = newButton("Collapse all", "\uE70E", 112, t.collapseAll)
 
+	t.bFreeze = newButton("Freeze", "\uE769", 90, t.toggleFreeze)
+	t.bFreeze.toggle = true
+	t.bFreeze.tip = "Freeze or resume the process list (F6). Alerts and recording continue."
+	t.bPin = newButton("On top", "\uE718", 90, t.togglePin)
+	t.bPin.toggle = true
+	t.bPin.active = t.app.pinned
+	t.bPin.tip = "Always on top (Ctrl+T)"
+	run := newButton("New task", "\uE710", 104, func() { newTask(t.app.mw) })
+	run.tip = "Run new task (Ctrl+N)"
+	shell := newButton("Restart Explorer", "\uE72C", 145, func() { restartDesktop(t.app.mw) })
+	shell.tip = "Restart Windows Explorer (Ctrl+Shift+R)"
+	t.allUsers = newButton("All users", "\uE716", 100, func() { t.sessionFilter = ""; t.refresh() })
+	t.allUsers.tip = "Clear the session filter"
 	filterBar := tableFilter(&t.filter, processFilterCue, "Search processes", t.refresh)
 	filterBar = append(filterBar, decl.HSpacer{}, t.bExpand.widget(), t.bFold.widget(), t.bTreeView.widget(), t.bGroup.widget())
 
@@ -385,6 +458,7 @@ func (t *procsTab) build() decl.Widget {
 						t.bPrio.widget(),
 						decl.HSpacer{},
 					}),
+					commandRow([]decl.Widget{run.widget(), shell.widget(), t.bFreeze.widget(), t.bPin.widget(), t.allUsers.widget(), decl.HSpacer{}}),
 					commandRow(filterBar),
 					decl.TableView{
 						AssignTo:              &t.tv,
@@ -414,6 +488,9 @@ func (t *procsTab) contextMenu() []decl.MenuItem {
 		decl.Action{Text: "Resume", OnTriggered: func() { t.eachPID("Resume", metrics.Resume) }},
 		decl.Action{Text: "Set affinity…", OnTriggered: t.affinity},
 		decl.Menu{Text: "Set priority", Items: t.priorityItems()},
+		decl.Separator{},
+		decl.Action{Text: "Analyze wait chain…", OnTriggered: func() { t.diagnose(false) }},
+		decl.Action{Text: "Save diagnostic minidump…", OnTriggered: func() { t.diagnose(true) }},
 		decl.Separator{},
 		decl.Action{Text: "Open file location", OnTriggered: t.locate},
 		decl.Action{Text: "Copy details", OnTriggered: t.copyRow},
@@ -461,12 +538,61 @@ func (t *procsTab) init() {
 
 func (t *procsTab) searchBox() *walk.LineEdit { return t.filter }
 func (t *procsTab) focusTarget() walk.Window  { return t.tv }
-func (t *procsTab) reload()                   { t.refresh() }
+func (t *procsTab) reload() {
+	if t.frozen != nil {
+		t.toggleFreeze()
+	}
+	if t.app.sampler != nil {
+		t.app.sampler.Refresh()
+	}
+	t.refresh()
+}
+
+// A replacement launch should show a live, unfiltered rescue view.
+func (t *procsTab) showSession(id string) {
+	t.sessionFilter = id
+	if t.frozen != nil {
+		t.toggleFreeze()
+	}
+	if t.filter != nil && t.filter.Text() != "" {
+		_ = t.filter.SetText("")
+	}
+	t.refresh()
+}
+
+func (t *procsTab) togglePin() {
+	if pinWindow(t.app.mw, !t.app.pinned) {
+		t.app.pinned = !t.app.pinned
+		if t.bPin != nil {
+			t.bPin.set(true, t.app.pinned)
+		}
+	}
+}
+
+func (t *procsTab) toggleFreeze() {
+	if t.frozen == nil {
+		t.frozen = t.app.snap
+	} else {
+		t.frozen = nil
+	}
+	t.bFreeze.set(true, t.frozen != nil)
+	t.app.invalidateChrome()
+	if t.frozen != nil {
+		t.bFreeze.setText("Unfreeze")
+	} else {
+		t.bFreeze.setText("Freeze")
+	}
+	t.refresh()
+}
 
 // shown records the rows the page's exposure paints; showPage then delivers
 // the latest snapshot through tick, which repaints only what changed.
-func (t *procsTab) shown()                 { t.syncPaint() }
-func (t *procsTab) tick(*metrics.Snapshot) { t.refresh() }
+func (t *procsTab) shown() { t.syncPaint() }
+func (t *procsTab) tick(*metrics.Snapshot) {
+	if t.frozen == nil {
+		t.refresh()
+	}
+}
 
 // syncPaint records the visible rows as painted after the whole list was
 // invalidated or exposed (paintDiff.markPainted).
@@ -512,8 +638,15 @@ func (t *procsTab) layout() metrics.Layout {
 // visible cells whose text or colour changed. The list view is never reset:
 // a changed row count is published as rows added or removed at the end, and
 // the selection follows its process to its new position.
+func (t *procsTab) snapshot() *metrics.Snapshot {
+	if t.frozen != nil {
+		return t.frozen
+	}
+	return t.app.snap
+}
+
 func (t *procsTab) refresh() {
-	s := t.app.snap
+	s := t.snapshot()
 	if s == nil || t.tv == nil || t.model.cols == nil || !t.model.ready {
 		return
 	}
@@ -524,7 +657,20 @@ func (t *procsTab) refresh() {
 	t.paint.observe(t.tv, len(m.rows), m)
 	m.layout = t.layout()
 	m.totalMem = t.app.host.TotalMem
-	rows := t.builder.Build(s.Procs, metrics.View{
+	procs := s.Procs
+	if t.sessionFilter != "" {
+		id, _ := strconv.ParseUint(t.sessionFilter, 10, 32)
+		procs = make([]metrics.Proc, 0, len(s.Procs))
+		for _, p := range s.Procs {
+			if p.Session == uint32(id) {
+				procs = append(procs, p)
+			}
+		}
+	}
+	if t.allUsers != nil {
+		t.allUsers.set(t.sessionFilter != "", false)
+	}
+	rows := t.builder.Build(procs, metrics.View{
 		Layout: m.layout, Filter: t.filter.Text(), HideIdle: t.app.cfg.HideSystemIdle,
 		Collapsed: t.collapsed, Cmp: m.cmp(),
 	})
@@ -542,6 +688,20 @@ func (t *procsTab) refresh() {
 		if q := strings.TrimSpace(t.filter.Text()); q != "" {
 			txt = fmt.Sprintf("No processes match “%s” — Esc clears the search", q)
 		}
+	}
+	if s.ProcessesUnavailable {
+		txt = "Process list unavailable · F5 retries"
+	} else if s.Pending {
+		txt += " · Calculating rates…"
+	}
+	if t.frozen != nil {
+		txt = "Frozen · " + txt
+	}
+	if t.sessionFilter != "" {
+		txt = "Session " + t.sessionFilter + " · " + txt
+	}
+	if !s.Pending && len(s.Procs) > 0 && !slices.ContainsFunc(s.Procs, func(p metrics.Proc) bool { return !p.NetworkUnavailable }) {
+		txt += " · Process network unavailable (requires trace access)"
 	}
 	if txt != t.lastCount {
 		t.lastCount = txt
@@ -589,6 +749,7 @@ func (t *procsTab) repaint() {
 	procIcons.touchGeneration()
 	t.paint.repaint(t.tv, len(t.model.rows), t.model)
 }
+
 func (t *procsTab) indexOf(rows []metrics.Row, key string) int {
 	if key == "" {
 		return -1
@@ -626,11 +787,11 @@ func (t *procsTab) onSelectionChanged() {
 func (t *procsTab) updateControls() {
 	r := t.selected()
 	single := r != nil && r.Count == 1
-	canAct := r != nil
+	canAct := false
 	if r != nil {
-		for _, pid := range r.PIDs {
-			if metrics.IsProtected(pid) {
-				canAct = false
+		for i, pid := range r.PIDs {
+			if !metrics.IsProtected(pid) && i < len(r.Starts) && r.Starts[i] != 0 {
+				canAct = true
 				break
 			}
 		}
@@ -689,7 +850,7 @@ func (t *procsTab) expandAll() {
 }
 
 func (t *procsTab) collapseAll() {
-	s := t.app.snap
+	s := t.snapshot()
 	if s == nil {
 		return
 	}
@@ -721,7 +882,7 @@ func (t *procsTab) onKeyDown(key walk.Key) {
 			inListMessage(t.toggleSelected)
 		}
 	case walk.KeyF5:
-		inListMessage(t.refresh)
+		inListMessage(t.reload)
 	}
 }
 
@@ -739,7 +900,10 @@ func (t *procsTab) endTask() {
 	if r == nil {
 		return
 	}
-	if !t.app.confirm("End task", fmt.Sprintf("End %s?\n\nUnsaved data in the process will be lost.", t.label(r))) {
+	if r.Count == 1 && metrics.IsProtected(r.PID) {
+		return
+	}
+	if r.Count == 1 && !t.app.confirm("End task", fmt.Sprintf("End %s?\n\nUnsaved data in the process will be lost.", t.label(r))) {
 		return
 	}
 	t.eachPIDOf(r, "End task", metrics.KillProcess)
@@ -752,7 +916,10 @@ func (t *procsTab) suspend() {
 	if r == nil {
 		return
 	}
-	if !t.app.confirm("Suspend", fmt.Sprintf("Suspend %s?\n\nIt stops responding until you select it and click Resume.", t.label(r))) {
+	if r.Count == 1 && metrics.IsProtected(r.PID) {
+		return
+	}
+	if r.Count == 1 && !t.app.confirm("Suspend", fmt.Sprintf("Suspend %s?\n\nIt stops responding until you select it and click Resume.", t.label(r))) {
 		return
 	}
 	t.eachPIDOf(r, "Suspend", metrics.Suspend)
@@ -760,27 +927,20 @@ func (t *procsTab) suspend() {
 
 func (t *procsTab) endTree() {
 	r := t.selected()
-	if r == nil || r.Count != 1 || t.app.snap == nil {
+	if r == nil || r.Count != 1 || t.snapshot() == nil || metrics.IsProtected(r.PID) {
 		return
 	}
 	root := r.Targets()[0]
 	// The list is computed once and shown; exactly these processes are ended,
 	// each re-checked by creation time, never a fresh snapshot after the dialog.
-	desc := metrics.Descendants(root, t.app.snap.Procs)
-	var names []string
-	for i, d := range desc {
-		if i == 8 {
-			names = append(names, fmt.Sprintf("… and %d more", len(desc)-8))
-			break
-		}
-		names = append(names, fmt.Sprintf("%s (%d)", d.Name, d.PID))
-	}
-	msg := fmt.Sprintf("End %s and everything it started?\n\nUnsaved data in these processes will be lost.", t.label(r))
+	desc := metrics.Descendants(root, t.snapshot().Procs)
 	if len(desc) > 0 {
-		msg = fmt.Sprintf("End %s and the %d process(es) it started?\n\n%s\n\nUnsaved data in these processes will be lost.",
-			t.label(r), len(desc), strings.Join(names, "\n"))
-	}
-	if !t.app.confirm("End process tree", msg) {
+		chosen := t.selectTargets("End tree", append([]metrics.Target{root}, desc...))
+		if len(chosen) == 0 || chosen[0] != root {
+			return
+		}
+		desc = chosen[1:]
+	} else if !t.app.confirm("End process tree", fmt.Sprintf("End %s? Unsaved data will be lost.", t.label(r))) {
 		return
 	}
 	if err := metrics.KillTree(root, desc); err != nil {
@@ -796,7 +956,11 @@ func (t *procsTab) eachPID(title string, fn func(metrics.Target) error) {
 
 func (t *procsTab) eachPIDOf(r *metrics.Row, title string, fn func(metrics.Target) error) {
 	var errs []string
-	for _, tg := range r.Targets() {
+	targets := r.Targets()
+	if len(targets) > 1 {
+		targets = t.selectTargets(title, targets)
+	}
+	for _, tg := range targets {
 		if err := fn(tg); err != nil {
 			errs = append(errs, err.Error())
 		}
@@ -866,7 +1030,7 @@ func prioLabel(n string) string {
 
 func (t *procsTab) locate() {
 	r := t.selected()
-	if r == nil || r.Count < 1 {
+	if r == nil || r.Count < 1 || r.MixedPath {
 		return
 	}
 	// Reveal the path the user saw on this row, not a fresh lookup by PID:

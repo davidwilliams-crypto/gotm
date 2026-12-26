@@ -80,6 +80,7 @@ func ListServices() ([]Service, error) {
 				CanStop: st.ControlsAccepted&acceptStop != 0 && st.CurrentState == 4,
 			}
 			s.StartType, s.Path = serviceConfig(scm, name)
+			s.StartTypeOK = s.StartType != ""
 			out = append(out, s)
 		}
 	})
@@ -88,6 +89,14 @@ func ListServices() ([]Service, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Display < out[j].Display })
 	return out, nil
+}
+
+// RefreshServices bypasses cached configuration on an explicit reload.
+func RefreshServices() ([]Service, error) {
+	svcCfgMu.Lock()
+	clear(svcCfgCache)
+	svcCfgMu.Unlock()
+	return ListServices()
 }
 
 func serviceConfig(scm windows.Handle, name string) (start, path string) {
@@ -145,7 +154,7 @@ func ServiceControl(name, action string) error {
 	case "stop":
 		access |= serviceStop
 	default:
-		access |= serviceStart | serviceStop
+		access |= serviceStart | serviceStop | serviceQueryConfig
 	}
 	h, err := windows.OpenService(scm, n, access)
 	if err != nil {
@@ -164,6 +173,14 @@ func ServiceControl(name, action string) error {
 		_, err := s.Control(svc.Stop)
 		return err
 	case "restart":
+		// Do not stop a service whose start type changed while the prompt was open.
+		cfg, err := s.Config()
+		if err != nil {
+			return fmt.Errorf("verify start type for %q: %w", name, err)
+		}
+		if cfg.StartType == windows.SERVICE_DISABLED {
+			return fmt.Errorf("service %q is disabled", name)
+		}
 		if _, err := s.Control(svc.Stop); err != nil {
 			return err
 		}

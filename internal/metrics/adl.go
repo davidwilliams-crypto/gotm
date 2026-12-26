@@ -188,6 +188,11 @@ func (l *adlLib) isAPU(ad adlAdapter) bool {
 // Without a UDID retain distinct indices so matching can reject ambiguity.
 func adlPickAdapters(all []adlAdapterInfo) []adlAdapter {
 	var out []adlAdapter
+	type outputGroup struct {
+		driver                string
+		bus, device, function int32
+	}
+	seenDriver := map[outputGroup]bool{}
 	seenID := map[string]bool{}
 	seenIndex := map[int32]bool{}
 	for i := range all {
@@ -195,6 +200,18 @@ func adlPickAdapters(all []adlAdapterInfo) []adlAdapter {
 		id := strings.ToUpper(cString(a.UDID[:]))
 		if a.VendorID != adlVendorAMD || (a.Present == 0 && a.Exist == 0) || seenIndex[a.Index] || (id != "" && seenID[id]) {
 			continue
+		}
+		// ADL may append a separate suffix to both UDID and PNPString
+		// per connector. Match the same display-device GUID and PCI function.
+		driver := strings.ToUpper(cString(a.DriverPath[:]))
+		if parent, leaf, ok := strings.Cut(driver, "\\CONTROL\\VIDEO\\{"); ok && parent != "" {
+			if guid, suffix, ok := strings.Cut(leaf, "}\\"); ok && len(guid) == 36 && len(suffix) == 4 {
+				group := outputGroup{guid, a.Bus, a.Device, a.Function}
+				if seenDriver[group] {
+					continue
+				}
+				seenDriver[group] = true
+			}
 		}
 		seenIndex[a.Index] = true
 		if id != "" {

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GOTM · Interface studies</title>
+<style>
+@font-face{font-family:Geist;src:url('../internal/ui/fonts/Geist-Regular.ttf')}
+@font-face{font-family:Geist;src:url('../internal/ui/fonts/Geist-SemiBold.ttf');font-weight:600}
+*{box-sizing:border-box}
+:root{font-family:Geist,'Segoe UI',sans-serif;color:#222923;background:#f4f5f0;font-synthesis:none}
+body{margin:0}button,input,select{font:inherit}button,select,summary{cursor:pointer}
+button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid #739fee;outline-offset:2px}
+header,main,nav{width:min(1600px,calc(100% - 7vw));margin:auto}
+header{display:flex;align-items:center;gap:12px;padding:24px 0;border-bottom:1px solid #c5cbc1}
+header img{width:28px;height:28px}header b{font-size:21px}header span{border-left:1px solid #b4bab2;padding-left:14px;color:#576155;font-size:14px}
+.intro{padding:40px 0 22px}h1{font-size:clamp(34px,4.5vw,66px);line-height:1.06;letter-spacing:-.055em;font-weight:600;margin:0}
+.intro p,.description{color:#4f594f;line-height:1.5}.intro p{margin:13px 0 0}
+nav{position:sticky;top:0;z-index:10;display:flex;gap:5px;padding:9px 0;background:#f4f5f0;border-bottom:1px solid #c5cbc1}
+nav a,.enlarge,.close{color:inherit;background:transparent;border:1px solid transparent;border-radius:6px;text-decoration:none;font-size:13px;padding:8px 11px}
+nav a:first-child{margin-left:0}nav a:hover,.enlarge:hover,.close:hover{background:#e2e6df}nav a.active{background:#24352b;color:#fff}
+section{padding:40px 0 44px;border-bottom:1px solid #bec6bc;scroll-margin-top:48px}
+h2{font-size:clamp(25px,2.7vw,42px);margin:0;line-height:1.12;font-weight:600;letter-spacing:-.045em}
+.description{margin:10px 0 25px;max-width:78ch}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.frameHead{display:flex;align-items:center;justify-content:space-between;border-top:2px solid #a9b1a8;padding:8px 0}
+.after .frameHead{border-color:#385840}.frameHead h3{font-size:14px;margin:0;font-weight:600}
+.enlarge,.close{font-size:12px;min-height:32px}.enlarge:after{content:' ↗'}
+.viewport{overflow:hidden;background:#070b16;border-radius:9px;position:relative;isolation:isolate}
+.app{position:absolute;inset:0 auto auto 0;transform-origin:top left;display:flex;flex-direction:column;background:#070b16;color:#eef2fb;font:14px Geist,'Segoe UI',sans-serif;color-scheme:dark;--muted:#9aa6c1;--line:#222b45;--surface:#10172a;--accent:#9bb8ff;--tint:#1a2c5e}
+.app h4,.app p{margin:0}.appHead{padding:13px 22px 12px;border-bottom:1px solid var(--line)}.appHead h4{font-size:27px;letter-spacing:-.04em;font-weight:600;line-height:1.25}.appHead p{margin-top:4px;font-size:13px;color:var(--muted)}
+.work{padding:14px 20px;display:flex;flex:1;min-height:0;flex-direction:column;gap:10px}.status{flex:none;display:flex;align-items:center;gap:12px;background:#0a101f;border-top:1px solid var(--line);font-size:11px;color:var(--muted);height:32px;padding:0 16px}
+.live{color:#eef2fb}.live:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:#4fd1a5;margin-right:6px}.push{margin-left:auto}.admin,.link{color:var(--accent)}
+.bar{display:flex;align-items:center;gap:8px}.app button,.app select,.app summary,.app .control{background:var(--surface);border:1px solid #35405c;border-radius:7px;color:inherit;font-size:13px;min-height:31px;padding:5px 10px;text-align:left}
+.app button:hover,.app summary:hover,.app select:hover{border-color:var(--accent)}.app button:disabled{opacity:.48;cursor:default}.app .danger{color:#ff9a89}.glyph{font-family:'Segoe Fluent Icons','Segoe MDL2 Assets';margin-right:5px}
+.app .search{height:32px;flex:1;min-width:110px;background:#0a101f;color:#eef2fb;border:1px solid #43506c;border-radius:6px;padding:0 10px;font-size:13px}.search::placeholder{color:var(--muted)}
+.tablebox{min-height:0;overflow:auto;flex:1;background:var(--surface);scrollbar-width:thin}.app table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}.app th,.app td{height:29px;text-align:right;padding:0 9px;border-bottom:1px solid #1a2236;font-weight:400}.app th{background:#192136;color:var(--muted);font-size:12px;position:sticky;top:0;z-index:1}.app td:first-child,.app th:first-child{text-align:left}.app tr.selected td{background:var(--tint)!important}.rowname{font-weight:600}.app tbody tr[data-row]{cursor:pointer}.app tbody tr[data-row]:hover{outline:1px solid #536889;outline-offset:-1px}
+.stackMenu{position:relative;z-index:4}.stackMenu summary{list-style:none}.stackMenu summary::-webkit-details-marker{display:none}.menuBody{position:absolute;top:calc(100% + 4px);right:0;background:#182034;padding:4px;border-radius:8px;border:1px solid #43506c;min-width:170px;box-shadow:0 5px 18px #0008}.menuBody button{display:block;border:0;width:100%}.app .link{color:var(--accent);background:transparent;border:0;padding:4px 0;font-weight:600}.link:hover{text-decoration:underline}
+.perf{display:flex;flex:1;min-height:0;padding:12px 16px;gap:16px}.rail{width:24%;flex:none;display:flex;flex-direction:column;gap:6px}.tile{background:var(--surface);border-radius:10px;padding:7px 10px 7px 14px;position:relative;min-height:47px}.tile:before{content:'';position:absolute;left:2px;top:10px;width:3px;height:13px;background:var(--channel)}.tile.chosen{background:var(--tint)}.tile b{font-size:13px}.tile strong{display:block;color:var(--channel);font-size:19px;line-height:1.13}.tile small{display:none}.tile{display:flex;flex:1;flex-direction:column;justify-content:center;min-height:0}.tile b,.tile strong{line-height:1.12}
+.detail{min-width:0;flex:1;display:flex;flex-direction:column;gap:8px}.metric{display:flex;align-items:center;justify-content:space-between;font-size:21px;font-weight:600}.reading{font-size:29px;color:var(--channel);letter-spacing:-.045em}.device{font-size:13px}.minor{color:var(--muted);font-size:11px;display:flex;justify-content:space-between;gap:10px}.meter{height:3px;background:var(--tint);margin-bottom:3px}.meter i{display:block;background:var(--channel);height:100%}
+.graph{background:var(--surface);border:1px solid #1f2840;border-radius:15px;padding:8px;position:relative;flex:1;min-height:120px;overflow:hidden}.graph svg{width:100%;height:100%;display:block}.axis{position:absolute;color:var(--muted);font-size:10px}.top{top:11px;left:13px}.left{bottom:9px;left:13px}.right{bottom:9px;right:13px}.core{position:absolute;right:12px;top:8px;background:#0a101f;border-radius:14px;color:var(--muted);font-size:11px;padding:4px 11px}
+.point{position:absolute;left:70%;top:32%;width:1px;height:61%;background:#93a6c7}.tip{position:absolute;left:70%;top:25%;transform:translateX(-50%);font-size:11px;white-space:nowrap;background:#2c364c;color:#eef2fb;border-radius:5px;padding:3px 7px}
+.graphActions{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.app .graphActions button{font-size:12px}.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.fact small{color:var(--muted);font-size:11px;display:block}.fact b{font-size:15px;font-weight:400}.resourceLine{display:flex;align-items:center;justify-content:space-between;gap:8px}.resourceLine select{max-width:75%;color:#eef2fb;font-weight:600}.backline{display:flex;align-items:center;justify-content:space-between}
+.try{display:flex;gap:18px;align-items:baseline;margin:18px 0 0;font-size:14px;line-height:1.5}.try b{font-weight:600;white-space:nowrap}.try span{color:#4f594f}dialog{border:0;border-radius:12px;padding:14px;background:#f4f5f0;width:min(1000px,96vw);max-height:95vh}dialog::backdrop{background:#061017bd}.dialogHead{display:flex;align-items:center;justify-content:space-between;margin:0 0 8px}.dialogHead strong{font-size:15px}
+@media(max-width:900px){.pair{grid-template-columns:1fr}.intro{padding:28px 0 16px}.try{gap:8px;display:block}.try b{margin-right:6px}section{padding:32px 0}.frameHead{padding:4px 0}}
+@media(max-width:520px){header,main,nav{width:calc(100% - 28px)}header{padding:13px 0}nav{gap:1px}nav a{font-size:12px;padding:8px}.enlarge,.close{min-height:40px}dialog{width:98vw;max-width:98vw;padding:7px}.dialogBody{overflow:auto}.dialogBody .viewport{min-width:720px}}
+</style></head>
+<body>
+<header><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABOElEQVR4nGJiGGDAgi6gGPTUhIGBIZ2BgcGFgYFBnoGBgZFCO/4zMDA8ZGBg2MPAwDDz/jrpM8iSjGiW1zEwMDRSaCEhUH9/nXQTjMNEZ8tBoBFqFxgwMiCC/TQdLEcGpqDogIVAOp0th9sJc4DLADjABdkB8gPgALCdsGxIaVZDAdNKhRg8LDjA7B0nfjBkdb/DpgxsJ00KIpjl6GxsYMBLwlEHYNQFxAJrY0EGGUlI/D55/oPh6Nn3ZJlDdgjALEdn080B1AID7gC8aYBa8YwP4A0BasUz2Q6gBxh1wOB2ACjlY2MTkgNVwdjY2ACsTfiP2m0CIsD/++ukmWAh8JDOlsPthDlgzwA4YA+yA2YOgANmwh0A7S7V09HyelgXDZ4LoN0lejgCpWuGkfLp3TkdcAAIAAD//2RYWStc1q/xAAAAAElFTkSuQmCC" alt=""><b>gotm</b><span>Interface studies</span></header>
+<div class="intro" style="width:min(1600px,93%);margin:auto"><h1>Three changes to GOTM</h1><p>Compare the same desktop content pane in each pair. Current views are reconstructed from the source. All readings are sample data.</p></div>
+<nav aria-label="Compare proposals"><a href="#toolbar">Process toolbar</a><a href="#cpu">CPU investigation</a><a href="#compact">Compact layout</a></nav>
+<main id="studies"></main>
+<dialog id="zoom"><div class="dialogHead"><strong></strong><button class="close">Close</button></div><div class="dialogBody"></div></dialog>
+<script>
+'use strict';
+const studies=[
+ {id:'toolbar',title:'A single process toolbar',desc:'Search and view mode share one row with the selected process’s commands. The recovered space goes to the table.',task:'Search for msedge, switch to Group by name, then open More actions.',width:832},
+ {id:'cpu',title:'From a CPU spike to its processes',desc:'The graph offers two destinations. One opens the current CPU ranking. The other opens the recorded sample at the selected time.',task:'Compare the live CPU leader with the leader at the marked spike. Turn off recording coverage to check when the historical action disappears.',width:832},
+ {id:'compact',title:'More plot width in a narrow window',desc:'Trade the always-visible resource rail for a selector that names each device. The extra width goes to the selected history graph.',task:'Switch between both GPUs. Compare the space for the graph with the loss of at-a-glance readings for other resources.',width:732}];
+const baseRows=[
+ ['msedge.exe',4128,18.4,932],['Code.exe',6800,9.2,664],['msedge.exe',4160,4.1,284],['dwm.exe',1140,3.5,125],['explorer.exe',3604,2.7,248],['MsMpEng.exe',1864,1.4,212],['SearchHost.exe',8740,1.0,116],['svchost.exe',1432,.6,68],['gotm.exe',7312,.4,33],['WindowsTerminal.exe',9672,.3,81],['RuntimeBroker.exe',6876,.2,36],['audiodg.exe',5140,.1,29],['conhost.exe',8844,.1,15],['services.exe',816,0,12],['fontdrvhost.exe',964,0,9],['wininit.exe',756,0,8]];
+const devices=[
+ {key:'CPU',name:'AMD Ryzen 9 7950X3D',val:'42%',pct:42,color:'#7da2ff',sub:'4.72 GHz',facts:[['Speed','4.72 GHz'],['Physical cores','16'],['Logical processors','32']]},
+ {key:'Memory',name:'32 GB installed',val:'53%',pct:53,color:'#c49cf0',sub:'17.0 / 32 GB',facts:[['In use','17.0 GB'],['Available','15.0 GB'],['Installed','32 GB']]},
+ {key:'GPU 0',name:'NVIDIA GeForce RTX 4070',val:'36%',pct:36,color:'#6ad5c5',sub:'NVIDIA · 12 GB dedicated',facts:[['Dedicated memory','3.8 / 12 GB'],['Temperature','54 °C'],['Clock','1,905 MHz']]},
+ {key:'GPU 1',name:'AMD Radeon Graphics',val:'8%',pct:8,color:'#6ad5c5',sub:'AMD · Integrated graphics',facts:[['Shared memory','0.4 / 16 GB'],['Temperature','39 °C'],['Clock','600 MHz']]},
+ {key:'Disk',name:'All physical disks',val:'14 MB/s',pct:36,color:'#80ca94',sub:'Read + write',facts:[['Read','10 MB/s'],['Write','4 MB/s'],['Active time','36%']]},
+ {key:'Network',name:'All network adapters',val:'3 MB/s',pct:30,color:'#e5bb83',sub:'Receive + send',facts:[['Receive','2.6 MB/s'],['Send','0.4 MB/s'],['Adapters','2']]}];
+const $=(sel,el=document)=>el.querySelector(sel);
+const stateFor=(mode)=>({mode,layout:'List',selection:4128,query:'',resource:0,coverage:true,route:'',notice:'',folded:false});
+const label=(str)=>str.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+function titleBlock(title,sub){return '<div class="appHead"><h4>'+title+'</h4><p>'+sub+'</p></div>'}
+function footer(rec=false){return '<div class="status"><b class="live">Live</b><span>16 processes</span><span class="push">'+(rec?'Recording on':'Recording off')+'</span><span class="admin">Run as administrator</span></div>'}
+const commands=['End process tree','Suspend','Resume','CPU affinity…','Open file location','Set priority…'];
+function rowsFor(s){
+ let rows=baseRows.map(r=>[...r]);
+ if(s.layout==='Tree'){const child=rows.splice(2,1)[0];if(!s.folded){child[0]='　↳ '+child[0];rows.splice(1,0,child)}}
+ if(s.layout==='Group by name'){const groups=new Map;for(const r of rows){const g=groups.get(r[0]);if(g){g[2]+=r[2];g[3]+=r[3];g[4]++}else groups.set(r[0],[...r,1])}rows=[...groups.values()]}
+ const q=s.query.toLowerCase().trim();return rows.filter(r=>r[0].toLowerCase().includes(q)||String(r[1]).includes(q));
+}
+function table(s,active){return '<div class="tablebox"><table><thead><tr><th>Name</th><th>PID</th><th>CPU ↓</th><th>Memory</th><th>I/O</th><th>GPU</th><th>Threads</th></tr></thead><tbody>'+rowsFor(s).map((r,i)=>{
+ const selected=s.selection===r[1];return '<tr '+(active?'data-row="'+r[1]+'" tabindex="0" ':'')+'class="'+(selected?'selected':'')+'"><td class="rowname">'+r[0]+'</td><td>'+(r[4]>1?'×'+r[4]:r[1])+'</td><td style="background:rgb(125 162 255 / '+Math.min(.34,r[2]/75)+')">'+r[2].toFixed(1)+'%</td><td>'+r[3]+' MB</td><td>'+((r[1]%13)*12)+' KB/s</td><td>'+((r[1]%6)*.1).toFixed(1)+'%</td><td>'+(r[1]%87+10)+'</td></tr>'
+ }).join('')+'</tbody></table>'+(!rowsFor(s).length?'<p style="padding:15px">No matching processes</p>':'')+'</div>'}
+function processView(s,after){
+ const search=after?'<input type="search" class="search" aria-label="Search sample processes" placeholder="Search processes" value="'+label(s.query)+'">':'<span class="search" style="line-height:30px;color:var(--muted)">Search name, PID, user or path　(Ctrl+F)</span>';
+ const selected=rowsFor(s).some(r=>r[1]===s.selection);
+ const bar=after?'<div class="bar">'+search+'<select aria-label="Process view" data-layout>'+['List','Tree','Group by name'].map(l=>'<option '+(s.layout===l?'selected':'')+'>View · '+l+'</option>').join('')+'</select>'+(s.layout==='Tree'?'<button data-fold>'+(s.folded?'Expand all':'Collapse all')+'</button>':'')+'<button class="danger" data-command="End task" '+(!selected?'disabled':'')+'>End task</button><details class="stackMenu"><summary>More actions　⌄</summary><div class="menuBody">'+commands.map(c=>'<button data-command="'+c+'" '+(!selected?'disabled':'')+'>'+c+'</button>').join('')+'</div></details></div>':
+ '<div class="bar">'+[['End task',''],['End tree',''],['Suspend',''],['Resume',''],['',''],['',''],['Priority　⌄','']].map(([c,g],i)=>'<span class="control '+(i<2?'danger':'')+'"><span class="glyph">'+g+'</span>'+c+'</span>').join('')+'</div><div class="bar">'+search+'<span class="control">Tree</span><span class="control">Group</span></div>';
+ return titleBlock('Processes','Find a process, inspect its resource use or end a task.')+'<div class="work">'+(s.route?'<div class="backline"><button class="link" data-back>‹ CPU history</button><span class="minor">Current sample · 14:32:00</span></div>':'')+bar+table(s,after)+'<span class="minor" aria-live="polite">'+(s.notice||rowsFor(s).length+(s.layout==='Group by name'?' groups':' processes'))+'</span></div>'+footer(s.mode==='cpu'&&s.coverage)
+}
+function samples(idx){const vals=Array.from({length:61},(_,i)=>Math.round(12+idx*2+Math.abs(Math.sin(i*1.6+idx))*7+Math.abs(Math.sin(i*.37+idx))*10));for(let i=38;i<46;i++)vals[i]+=[4,7,19,46,64,43,27,12][i-38];vals[42]=idx===0?91:69;vals[60]=devices[idx].pct;return vals}
+function graph(idx,marked){
+ const d=devices[idx],vals=samples(idx);
+ const pts=vals.map((v,i)=>(i*10)+','+(100-v)).join(' ');
+ const grid=[0,20,40,60,80,100].map(y=>'<path d="M0 '+y+'H600"/>').join('')+[0,100,200,300,400,500,600].map(x=>'<path d="M'+x+' 0V100"/>').join('');
+ return '<div class="graph"><svg aria-label="'+d.key+' sample history" role="img" viewBox="0 0 600 100" preserveAspectRatio="none"><g stroke="#26314a" stroke-width=".55">'+grid+'</g><polygon points="0,100 '+pts+' 600,100" fill="'+d.color+'" opacity=".14"/><polyline points="'+pts+'" fill="none" stroke="'+d.color+'" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><span class="axis top">'+(idx===4?'40 MB/s':idx===5?'10 MB/s':'100%')+'</span><span class="axis left">60 s ago</span><span class="axis right">now</span>'+(idx===0?'<span class="core">Per-core view</span>':'')+(marked?'<span class="point"></span><span class="tip">91% · 18 s ago</span>':'')+'</div>'
+}
+function rail(idx){return '<div class="rail">'+devices.map((d,i)=>'<div class="tile '+(idx===i?'chosen':'')+'" style="--channel:'+d.color+'"><b>'+d.key+'</b><strong>'+d.val+'</strong><small>'+d.sub+'</small></div>').join('')+'</div>'}
+function recorder(s){return titleBlock('Flight Recorder','Record activity and select a moment to investigate a spike.')+'<div class="work"><div class="backline"><button class="link" data-back>‹ CPU history</button><strong>Selected sample · 14:31:42</strong></div>'+graph(0,true)+'<div class="minor">Top processes at 14:31:42</div><div class="tablebox" style="flex:none"><table><thead><tr><th>Name</th><th>PID</th><th>CPU ↓</th></tr></thead><tbody>'+[['Code.exe',6800,'58.7%'],['msedge.exe',4128,'17.2%'],['dwm.exe',1140,'7.1%']].map(r=>'<tr><td>'+r.join('</td><td>')+'</td></tr>').join('')+'</tbody></table></div></div>'+footer(true)}
+function perfView(s,after){
+ const idx=s.resource,d=devices[idx],compact=after&&s.mode==='compact',trace=s.mode==='cpu';
+ const options=devices.map((dv,i)=>'<option value="'+i+'" '+(idx===i?'selected':'')+'>'+dv.key+' · '+dv.name+'</option>').join('');
+ return titleBlock('Performance','Select a resource to inspect its activity and history.')+'<div class="perf">'+(compact?'':rail(idx))+'<div class="detail" style="--channel:'+d.color+'">'+(compact?'<div class="resourceLine"><select aria-label="Performance resource" data-resource>'+options+'</select><span class="reading">'+d.val+'</span></div>':'<div class="metric">'+d.key+'<span class="reading">'+d.val+'</span></div><div class="device">'+d.name+'</div>')+'<div class="minor"><span>'+d.sub+'</span><span>History window · 1 min</span></div><div class="meter"><i style="width:'+d.pct+'%"></i></div>'+graph(idx,trace)+(trace&&after?'<div class="graphActions"><button class="link" data-route="processes">View processes by CPU →</button>'+(s.coverage?'<button class="link" data-route="recorded">Inspect in Flight Recorder →</button>':'')+'</div>':'')+'<div class="facts">'+d.facts.map(([k,v])=>'<div class="fact"><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div></div></div>'+footer(trace&&s.coverage)
+}
+function paint(app){
+ const s=app.mockState,after=app.dataset.after==='true';
+ app.innerHTML=s.route==='recorded'?recorder(s):s.mode==='toolbar'||s.route==='processes'?processView(s,after):perfView(s,after)
+}
+const sizes=new ResizeObserver(entries=>{for(const {target,contentRect} of entries){const app=$('.app',target);if(!app)continue;const scale=contentRect.width/Number(app.dataset.width);app.style.transform='scale('+scale+')';target.style.height=app.offsetHeight*scale+'px'}});
+for(const study of studies){
+ const section=document.createElement('section');section.id=study.id;
+ section.innerHTML='<h2>'+study.title+'</h2><p class="description">'+study.desc+'</p><div class="pair"></div><p class="try"><b>Try it</b><span>'+study.task+'</span></p>';
+ if(study.id==='cpu')section.insertAdjacentHTML('beforeend','<label style="display:inline-flex;align-items:center;gap:7px;margin-top:12px;font-size:13px"><input type="checkbox" checked data-coverage>Recording covers the selected spike</label>');
+ $('#studies').append(section);
+ for(const after of [false,true]){
+  const frame=document.createElement('div');frame.className=after?'after':'before';
+  const name=after?'Proposed':'Current';
+  frame.innerHTML='<div class="frameHead"><h3>'+name+'</h3><button class="enlarge" aria-label="Enlarge '+name+' — '+study.title+'">Enlarge</button></div><div class="viewport"><div class="app"></div></div>';
+  $('.pair',section).append(frame);const app=$('.app',frame);app.mockState=stateFor(study.id);app.dataset.after=after;app.dataset.width=study.width;app.style.width=study.width+'px';app.style.height='472px';paint(app);sizes.observe($('.viewport',frame))
+ }
+}
+const zoom=$('#zoom');let origin,opener;
+function dismiss(){zoom.close()}
+$('.close',zoom).onclick=dismiss;
+zoom.addEventListener('close',()=>{if(origin){origin.append($('.viewport',zoom));origin=null;opener?.focus()}});
+document.addEventListener('click',event=>{
+ const el=event.target;
+ if(el.closest('.enlarge')){opener=el.closest('.enlarge');origin=opener.closest('.before,.after');$('.dialogHead strong',zoom).textContent=$('h2',origin.closest('section')).textContent+' · '+$('h3',origin).textContent;$('.dialogBody',zoom).append($('.viewport',origin));zoom.showModal();return}
+ const app=el.closest('.app');if(!app)return;const s=app.mockState;
+ if(el.closest('[data-row]')){s.selection=Number(el.closest('[data-row]').dataset.row);s.notice='';app.querySelectorAll('tr[data-row]').forEach(r=>r.classList.toggle('selected',Number(r.dataset.row)===s.selection));const disabled=!rowsFor(s).some(r=>r[1]===s.selection);app.querySelectorAll('[data-command]').forEach(btn=>btn.disabled=disabled);return}
+ if(el.matches('[data-command]')){s.notice='Preview · '+el.dataset.command+' · '+(baseRows.find(r=>r[1]===s.selection)?.[0]||'');}
+ else if(el.matches('[data-fold]'))s.folded=!s.folded;
+ else if(el.matches('[data-route]'))s.route=el.dataset.route;
+ else if(el.matches('[data-back]'))s.route='';
+ else return;
+ paint(app);
+ if(el.hasAttribute('data-route'))$('[data-back]',app)?.focus();else if(el.hasAttribute('data-back'))$('[data-route]',app)?.focus();else if(el.hasAttribute('data-command'))$('summary',app)?.focus();else $('[data-fold]',app)?.focus()
+});
+document.addEventListener('change',e=>{
+ const el=e.target;if(el.hasAttribute('data-coverage')){for(const app of $('#cpu').querySelectorAll('.app')){app.mockState.coverage=el.checked;if(!el.checked&&app.mockState.route==='recorded')app.mockState.route='';paint(app)}return}
+ const app=el.closest('.app');if(!app)return;const s=app.mockState;
+ if(el.hasAttribute('data-layout')){s.layout=el.value.replace('View · ','');s.notice='';s.folded=false;paint(app);$('[data-layout]',app).focus()}
+ if(el.hasAttribute('data-resource')){s.resource=Number(el.value);paint(app);$('[data-resource]',app).focus()}
+});
+document.addEventListener('input',e=>{if(!e.target.matches('input.search'))return;const app=e.target.closest('.app'),s=app.mockState;s.query=e.target.value;s.notice='';$('.tablebox',app).outerHTML=table(s,true);$('.work > .minor',app).textContent=rowsFor(s).length+(s.layout==='Group by name'?' groups':' processes');app.querySelectorAll('[data-command]').forEach(b=>b.disabled=!rowsFor(s).some(r=>r[1]===s.selection))});
+document.addEventListener('keydown',e=>{if(e.target.matches('tr[data-row]')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}if(e.key==='Escape'){const menu=$('details[open]');if(menu){menu.open=false;$('summary',menu).focus()}}});
+const links=[...document.querySelectorAll('nav a')];
+function activeSection(){let current=studies[0].id;for(const st of studies){if(document.getElementById(st.id).getBoundingClientRect().top<innerHeight*.45)current=st.id}for(const link of links){const active=link.hash==='#'+current;link.classList.toggle('active',active);if(active)link.setAttribute('aria-current','location');else link.removeAttribute('aria-current')}}
+addEventListener('scroll',activeSection,{passive:true});activeSection();
+</script>
+</body></html>

@@ -60,7 +60,7 @@ func TestProcessCommandsFitNarrowTableBody(t *testing.T) {
 		if err := a.procs.build().Create(decl.NewBuilder(a.right)); err != nil {
 			panic(err)
 		}
-		for _, command := range []*button{a.procs.bPrio, a.procs.bGroup} {
+		for _, command := range []*button{a.procs.bPrio, a.procs.bGroup, a.procs.bFreeze} {
 			bar := command.v.cw.Parent().(*walk.Composite)
 			// Hidden test windows have no effective visibility. Include every command,
 			// including the expand and collapse commands exposed in tree mode.

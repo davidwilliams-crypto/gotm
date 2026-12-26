@@ -14,6 +14,9 @@ import (
 
 // startupTab lists what runs at sign-in; the tick box enables or disables it.
 type startupTab struct {
+	delays            map[string]string
+	observed          map[string]uint64
+	taskErr, delayErr error
 	*gridPage
 	items   map[string]metrics.StartupItem // by ID
 	all     []metrics.StartupItem
@@ -24,11 +27,11 @@ type startupTab struct {
 
 func newStartupTab(a *App) *startupTab {
 	g := newGridPage(a, pgStartup, []decl.TableViewColumn{
-		col("Name", 270), col("Source", 210), col("Command", 620),
+		col("Name", 270), col("Source", 210), col("Startup impact", 168), col("Command", 620),
 	})
 	t := &startupTab{gridPage: g, items: map[string]metrics.StartupItem{}}
 	g.checkBoxes = true
-	g.model.keyCol = 3
+	g.model.keyCol = 4
 	g.filterPlaceholder = "Search startup entries"
 	g.onFilter = t.apply
 
@@ -41,14 +44,14 @@ func newStartupTab(a *App) *startupTab {
 		if row < 0 || row >= len(g.model.rows) { // every other model accessor clamps
 			return false
 		}
-		it, ok := t.items[cell(g.model.rows[row], 3)]
+		it, ok := t.items[cell(g.model.rows[row], 4)]
 		return ok && it.Enabled
 	}
 	g.model.setCheck = func(row int, v bool) error {
 		if row < 0 || row >= len(g.model.rows) {
 			return nil
 		}
-		id := cell(g.model.rows[row], 3)
+		id := cell(g.model.rows[row], 4)
 		if strings.HasPrefix(id, "task|") {
 			// schtasks takes up to a couple of seconds: run it in the background
 			go func() {
@@ -69,6 +72,7 @@ func newStartupTab(a *App) *startupTab {
 		it := t.items[id]
 		it.Enabled = v
 		t.items[id] = it
+		g.model.rows[row][2] = metrics.StartupImpact(it, t.delays, t.observed)
 		for i := range t.all {
 			if t.all[i].ID == id {
 				t.all[i].Enabled = v
@@ -77,7 +81,7 @@ func newStartupTab(a *App) *startupTab {
 		return nil
 	}
 	g.model.tint = func(row, col int, text string) (walk.Color, bool) {
-		if it, ok := t.items[cell(g.model.rows[row], 3)]; ok && !it.Enabled {
+		if it, ok := t.items[cell(g.model.rows[row], 4)]; ok && !it.Enabled {
 			return T.Muted, true
 		}
 		return T.Text, false
@@ -99,11 +103,16 @@ func (t *startupTab) load() {
 	t.bRefr.set(false, false)
 	t.setStatus("Loading startup entries…")
 	go func() {
-		items := metrics.ListStartup()
+		items, taskErr := metrics.ReadStartup()
+		delays, delayErr := metrics.StartupDelays()
 		t.app.mw.Synchronize(func() {
 			t.loading = false
 			t.bRefr.set(true, false)
 			t.all = items
+			t.delays, t.taskErr, t.delayErr = delays, taskErr, delayErr
+			if t.app.history != nil {
+				t.observed = t.app.history.StartupCPU()
+			}
 			t.apply()
 		})
 	}()
@@ -128,10 +137,17 @@ func (t *startupTab) apply() {
 		if it.Enabled {
 			on++
 		}
-		rows = append(rows, []string{it.Name, it.Source, it.Command, it.ID})
+		rows = append(rows, []string{it.Name, it.Source, metrics.StartupImpact(it, t.delays, t.observed), it.Command, it.ID})
 	}
 	t.model.set(rows)
-	t.setResultStatus(fmt.Sprintf("%d entries · %d enabled · checked = starts at sign-in · machine-wide entries need administrator", len(rows), on))
+	status := fmt.Sprintf("%d entries · %d enabled · Impact from recent Windows slowdowns or first-minute CPU", len(rows), on)
+	if t.delayErr != nil {
+		status = fmt.Sprintf("%d entries · %d enabled · Startup log unavailable · Observed CPU only", len(rows), on)
+	}
+	if t.taskErr != nil {
+		status = "Partial list · " + t.taskErr.Error() + " · " + status
+	}
+	t.setResultStatus(status)
 }
 
 func (t *startupTab) reload() { t.load() }

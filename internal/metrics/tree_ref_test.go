@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// The pre-optimisation BuildRows, kept verbatim as the ordering oracle.
+// The pre-optimisation BuildRows, kept as the ordering oracle.
 
 func refMatches(p *Proc, q string) bool {
 	return strings.Contains(strings.ToLower(p.Name), q) ||
@@ -67,6 +67,24 @@ func refBuildGroups(list []Proc, q string, v View) []Row {
 			rows = append(rows, Row{Proc: Proc{Name: p.Name, Path: p.Path, User: p.User, Prio: p.Prio, PID: p.PID, Session: p.Session}, Key: "g:" + k})
 		}
 		r := &rows[at]
+		if !ok {
+			r.Start, r.PPID = p.Start, p.PPID
+		} else {
+			r.Start, r.PPID = 0, 0
+			if r.Session != p.Session {
+				r.MixedSession = true
+			}
+			if r.User != p.User {
+				r.User = "Mixed"
+			}
+			if r.Prio != p.Prio {
+				r.Prio = "Mixed"
+			}
+			if r.Path != p.Path {
+				r.Path = ""
+				r.MixedPath = true
+			}
+		}
 		r.PIDs = append(r.PIDs, p.PID)
 		r.Starts = append(r.Starts, p.Start)
 		r.Count++

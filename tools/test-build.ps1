@@ -26,6 +26,13 @@ try {
     }
     Write-Host 'PASS: first native failure stops packaging and restores location/environment.'
 
+    foreach ($arguments in @(@{Release=$true},@{Release=$true; SkipTests=$true; SignThumbprint='unused'},@{Preview=$true; TrustedSigning=$true})) {
+        $failure = $null
+        try { & (Join-Path $scratch 'build.ps1') @arguments } catch { $failure = $_.Exception.Message }
+        if ($failure -notmatch 'require tests and a signing identity|Preview builds are unsigned') { throw "Unexpected release guard result $failure" }
+    }
+    Write-Host 'PASS release builds require tests and signing. Preview signing is refused.'
+
     # -TrustedSigning with an unfilled signing.json must fail before any Go command runs.
     Set-Content -LiteralPath $env:GOTM_TEST_GO_LOG -Value @() -Encoding ascii
     $cfg = Join-Path $scratch 'signing.json'

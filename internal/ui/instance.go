@@ -3,6 +3,9 @@
 package ui
 
 import (
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
 	"sync"
 	"time"
 
@@ -18,10 +21,6 @@ import (
 
 var (
 	instanceMutex windows.Handle
-	// readyEvent is held open for the whole process lifetime: a named kernel
-	// object is destroyed when its last handle closes, and later launches
-	// wait on it to learn this instance is listening.
-	readyEvent    windows.Handle
 	activateMsgId uint32
 	activateOnce  sync.Once
 
@@ -34,10 +33,11 @@ var (
 	// Object names are variables so tests can use their own namespace
 	// instead of fighting a real gotm running in the session.
 	instanceMutexName   = `Local\gotm.single-instance`
-	activationEventName = `Local\gotm.activation-ready`
+	activationEventName = `Local\gotm.activation-reply`
 )
 
 const (
+	emergencyWait = 1500 * time.Millisecond
 	hwndBroadcast = 0xFFFF      // HWND_BROADCAST
 	asfwAny       = ^uintptr(0) // AllowSetForegroundWindow(ASFW_ANY)
 )
@@ -46,82 +46,118 @@ const (
 // broadcasts; RegisterWindowMessage returns the same id in every process.
 func activationMsg() uint32 {
 	activateOnce.Do(func() {
-		name, _ := windows.UTF16PtrFromString("gotm.ActivateWindow")
+		name, _ := windows.UTF16PtrFromString("gotm.ActivateWindow.v2")
 		activateMsgId = win.RegisterWindowMessage(name)
 	})
 	return activateMsgId
 }
 
-// GuardSingleInstance claims this session's gotm slot. It returns true when
-// this process may run (and holds the slot until the process exits or
-// ReleaseSingleInstance); when another gotm already runs it asks that
-// instance to show itself and returns false. A guard failure never refuses to
-// start the app.
-//
-// The named mutex is created WITHOUT ownership: Go's scheduler may retire the
-// thread that took it, and an owned mutex then reads "abandoned" while its
-// process is perfectly alive (which once made this guard hand a live
-// instance's slot to a second launch). The object's EXISTENCE is the slot —
-// a process's handles all close when it exits, and elevate() releases
-// explicitly before relaunching its replacement.
 func GuardSingleInstance() bool {
+	primary, _ := ClaimLaunch(-1)
+	return primary
+}
+
+// ClaimLaunch returns (primary, recovery). Only a primary may open writable
+// stores. Mutex existence, independent of OS thread ownership, holds the slot.
+func ClaimLaunch(page int) (bool, bool) {
 	name, _ := windows.UTF16PtrFromString(instanceMutexName)
 	h, err := windows.CreateMutex(nil, false, name)
-	switch err {
-	case nil: // created: the slot is ours
+	if err == nil {
 		instanceMutex = h
-		return true
-	case windows.ERROR_ALREADY_EXISTS:
-		secondLaunch(h)
+		return true, false
+	}
+	if err == windows.ERROR_ALREADY_EXISTS {
+		defer func() { _ = windows.CloseHandle(h) }()
+		return false, !secondLaunch(page)
+	}
+	// Another integrity level may hold the mutex without granting access.
+	return false, true
+}
+
+func replyName(id uintptr) *uint16 {
+	name, _ := windows.UTF16PtrFromString(fmt.Sprintf("%s.%x", activationEventName, id))
+	return name
+}
+
+func secondLaunch(page int) bool {
+	var nonce [8]byte
+	rand.Read(nonce[:])
+	id := uintptr(binary.LittleEndian.Uint64(nonce[:])) | 1
+	ev, err := windows.CreateEvent(nil, 0, 0, replyName(id))
+	if ev != 0 {
+		defer func() { _ = windows.CloseHandle(ev) }()
+	}
+	if err != nil {
 		return false
 	}
-	return true // unexpected error: never refuse to start over the guard
-}
-
-// secondLaunch serves a launch that found the slot taken. The running
-// instance is asked to show itself IMMEDIATELY (the healthy case is a Ctrl+
-// Shift+Esc: the window must come up at once, not after any retry), and it
-// keeps asking briefly while that instance finishes building its window.
-func secondLaunch(h windows.Handle) {
-	defer windows.CloseHandle(h)
-	knock()
-	deadline := time.Now().Add(activationWait)
-	for time.Now().Before(deadline) {
-		if activationConfirmed() {
-			return // the running instance heard us: this launch is done
-		}
-		time.Sleep(100 * time.Millisecond)
-		knock()
-	}
-}
-
-// knock asks the running gotm to show its window. The process the user just
-// launched holds foreground permission; handing it to whoever is listening
-// lets the running instance's SetForegroundWindow be honoured instead of
-// only flashing the taskbar.
-func knock() {
 	msg := activationMsg()
 	if msg == 0 {
-		return
+		return false
 	}
+	wait := activationWait
+	// A stalled desktop needs a usable list promptly. The fallback has no
+	// writable stores, so opening it during a slow initial load is safe.
+	if page == pgProcesses {
+		wait = min(wait, emergencyWait)
+	}
+	deadline := time.Now().Add(wait)
 	_, _, _ = procAllowSetForegroundWindow.Call(asfwAny)
-	win.PostMessage(hwndBroadcast, msg, 0, 0)
+	for time.Now().Before(deadline) {
+		win.PostMessage(hwndBroadcast, msg, id, uintptr(page+1))
+		result, err := windows.WaitForSingleObject(ev, 100)
+		if err != nil {
+			return false
+		}
+		if result == windows.WAIT_OBJECT_0 {
+			return true
+		}
+	}
+	return false
 }
 
-// activationConfirmed reports whether a running instance has said "I hear
-// you" (its main window hook is installed and the ready event is set).
-func activationConfirmed() bool {
-	name, err := windows.UTF16PtrFromString(activationEventName)
-	if err != nil {
-		return false
+// The sender retries during lazy page construction. Ignore stale messages
+// after timeout, including those queued while a modal dialog was open.
+func (a *App) handleLaunch(hwnd win.HWND, id, page uintptr) {
+	if !win.IsWindowEnabled(hwnd) {
+		return
 	}
-	ev, err := windows.OpenEvent(windows.SYNCHRONIZE, false, name)
-	if err != nil {
-		return false
+	a.routeLaunch(id, page, func() bool {
+		a.userPresent()
+		activateMainWindow(hwnd)
+		return win.IsWindowVisible(hwnd)
+	})
+}
+
+func (a *App) routeLaunch(id, page uintptr, show func() bool) {
+	if id == 0 || page > uintptr(len(a.pages)) {
+		return
 	}
-	defer windows.CloseHandle(ev)
-	evWait, _ := windows.WaitForSingleObject(ev, 0)
-	return evWait == windows.WAIT_OBJECT_0
+	ev, err := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, replyName(id))
+	if err != nil {
+		return
+	}
+	defer func() { _ = windows.CloseHandle(ev) }()
+	if !show() {
+		return
+	}
+	if page != 0 {
+		i := int(page) - 1
+		if a.opening == nil || a.opening.id != i {
+			if a.cur != i || !a.pages[i].initialized || a.opening != nil {
+				a.navigate(i)
+			}
+		}
+		if a.opening != nil || a.cur != i || !a.pages[i].initialized {
+			return
+		}
+		if i == pgProcesses && a.procs != nil {
+			a.procs.showSession("")
+			if a.sampler != nil {
+				a.sampler.Refresh()
+			}
+		}
+	}
+	_ = windows.SetEvent(ev)
 }
 
 // ReleaseSingleInstance drops the slot: used by tests, and by elevate() to
@@ -134,27 +170,6 @@ func ReleaseSingleInstance() {
 }
 
 var procAllowSetForegroundWindow = windows.NewLazySystemDLL("user32.dll").NewProc("AllowSetForegroundWindow")
-
-// signalActivationReady lets second launches stop knocking: this instance's
-// main window exists and its hook has seen the activation message. The event
-// is manual-reset and initially set, and this handle stays open for the
-// process lifetime, so every later launch is answered by its first knock.
-func signalActivationReady() {
-	if readyEvent != 0 {
-		return // already signaled by an earlier call
-	}
-	name, err := windows.UTF16PtrFromString(activationEventName)
-	if err != nil {
-		return
-	}
-	// On ERROR_ALREADY_EXISTS the returned handle is still valid (x/sys sets
-	// err while returning it): set it rather than opening a second handle.
-	ev, err := windows.CreateEventEx(nil, name, windows.CREATE_EVENT_MANUAL_RESET|windows.CREATE_EVENT_INITIAL_SET, windows.EVENT_MODIFY_STATE)
-	if err == nil || err == windows.ERROR_ALREADY_EXISTS {
-		_ = windows.SetEvent(ev)
-		readyEvent = ev // kept open until the process exits
-	}
-}
 
 // activateMainWindow is called from the main window's hook when a second
 // instance asks this one to show itself.

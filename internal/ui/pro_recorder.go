@@ -298,7 +298,7 @@ func (p *recorderPage) curves(from, to int64) []series {
 		p.times = growSlice(p.times, n)
 		p.cpuVals, p.memVals, p.gpuVal = growSlice(p.cpuVals, n), growSlice(p.memVals, n), growSlice(p.gpuVal, n)
 		for i, s := range p.samples {
-			p.times[i], p.cpuVals[i], p.memVals[i] = s.T, s.CPU, s.Mem
+			p.times[i], p.cpuVals[i], p.memVals[i] = s.T, plottedValue(s.CPU, s.CPUUnavailable), plottedValue(s.Mem, s.MemUnavailable)
 			p.gpuVal[i] = s.GPU
 			if s.GPUUnavailable {
 				p.gpuVal[i] = math.NaN()
@@ -420,20 +420,30 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	rec := p.app.rec
 	from, to := p.window()
 	on, hasSamples := rec.Enabled(), rec.Len() > 0
+	var curves []series
+	if hasSamples {
+		curves = p.curves(from, to)
+	}
 	state, ink := "Recording off", T.Muted
 	switch {
 	case on && hasSamples:
 		state, ink = "Recording on", T.Bad
 	case on:
-		state, ink = "Starting recording", T.Bad
+		state, ink = "Starting…", T.Bad
 	case hasSamples:
-		state, ink = "Recording paused", T.Warn
+		state, ink = "Paused", T.Warn
 	}
 	badge := rect{12, 6, 148, 30}
 	fillRound(cv, badge, rFull, T.Card)
 	strokeRound(cv, badge, rFull, T.Edge)
 	fillRound(cv, rect{24, 17, 8, 8}, 4, ink)
 	drawText(cv, state, uiSemibold(10), ink, rect{40, 6, 112, 30}, taLeft)
+	switch state {
+	case "Paused":
+		state = "Recording paused"
+	case "Starting…":
+		state = "Starting recording"
+	}
 	p.view.addText(badge, state)
 
 	legendX, legendY := w-182, 6
@@ -444,8 +454,8 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	}
 	span := humanDur(time.Duration(to-from)*time.Millisecond) + " shown"
 	if available := legendX - 176; available >= 110 {
-		if available >= 176 {
-			span += " · every 2 s"
+		if available >= 210 && hasSamples && len(p.times) > 1 {
+			span += fmt.Sprintf(" · avg %.1f s", float64(p.times[len(p.times)-1]-p.times[0])/1000/float64(len(p.times)-1))
 		}
 		r := rect{172, 6, available, 30}
 		drawText(cv, span, uiFont(9), T.Muted, r, taLeft)
@@ -493,7 +503,7 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 
 	// While scrubbing or after a paused tick the curves come from the graph
 	// cache; only the markers, cursor and details below are drawn anew.
-	plotSeries(cv, pr, p.curves(from, to), graphStyle{bg: T.Card, max: 100, timeFrom: from, timeTo: to, grid: true, lineW: 2})
+	plotSeries(cv, pr, curves, graphStyle{bg: T.Card, max: 100, timeFrom: from, timeTo: to, grid: true, lineW: 2})
 	drawText(cv, "100%", uiFont(8), T.Muted, rect{pr.X + 6, pr.Y + 2, 50, 14}, taLeft)
 	drawText(cv, "0", uiFont(8), T.Muted, rect{pr.X + 6, pr.Y + pr.H - 16, 30, 14}, taLeft)
 
@@ -546,7 +556,7 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	}
 	s, ok := rec.Nearest(selT)
 	if ok {
-		plotName += fmt.Sprintf(", CPU %.0f%%, memory %.0f%%, GPU %s", s.CPU, s.Mem, recordedGPUText(s))
+		plotName += fmt.Sprintf(", CPU %s, memory %s, GPU %s", readingPct(s.CPU, s.CPUUnavailable), readingPct(s.Mem, s.MemUnavailable), recordedGPUText(s))
 	}
 	p.view.addItem(rect{pr.X, pr.Y - 14, pr.W, pr.H + 28}, "plot", plotName, ctlSlider, false)
 
@@ -571,7 +581,14 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	if left.H < 190 {
 		step = max(20, (left.H-70)/4)
 	}
-	stat := func(label string, v float64, c walk.Color, unit string) {
+	stat := func(label string, v float64, c walk.Color, unit string, missing bool) {
+		if missing {
+			drawText(cv, label, uiFont(10), T.Muted, rect{left.X + 16, y, 120, 22}, taLeft)
+			drawText(cv, "n/a", uiSemibold(10), T.Text, rect{left.X + left.W - 70, y, 54, 22}, taRight)
+			p.view.addText(rect{left.X + 16, y, left.W - 32, 22}, label+" unavailable")
+			y += step
+			return
+		}
 		drawText(cv, label, uiFont(10), T.Muted, rect{left.X + 16, y, 120, 22}, taLeft)
 		bar := rect{left.X + 110, y + 7, left.W - 110 - 80, 8}
 		fillRound(cv, bar, rFull, T.Tint)
@@ -580,20 +597,13 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 		p.view.addText(rect{left.X + 16, y, left.W - 32, 22}, fmt.Sprintf("%s %.0f%s", label, v, unit))
 		y += step
 	}
-	stat("CPU", s.CPU, T.CPU, "%")
-	stat("Memory", s.Mem, T.Mem, "%")
-	if s.GPUUnavailable {
-		drawText(cv, "GPU", uiFont(10), T.Muted, rect{left.X + 16, y, 120, 22}, taLeft)
-		drawText(cv, "n/a", uiSemibold(10), T.Text, rect{left.X + left.W - 70, y, 54, 22}, taRight)
-		p.view.addText(rect{left.X + 16, y, left.W - 32, 22}, "GPU unavailable")
-		y += step
-	} else {
-		stat("GPU", s.GPU, T.GPU, "%")
-	}
-	stat("Disk busy", s.DiskP, T.Disk, "%")
-	drawText(cv, "Disk "+fmtRate(s.DiskBps)+"   Network "+fmtRate(s.NetBps), uiFont(9), T.Muted,
+	stat("CPU", s.CPU, T.CPU, "%", s.CPUUnavailable)
+	stat("Memory", s.Mem, T.Mem, "%", s.MemUnavailable)
+	stat("GPU", s.GPU, T.GPU, "%", s.GPUUnavailable)
+	stat("Disk busy", s.DiskP, T.Disk, "%", s.DiskUnavailable)
+	drawText(cv, "Disk "+readingRate(s.DiskBps, s.DiskRateUnavailable)+"   Network "+readingRate(s.NetBps, s.NetUnavailable), uiFont(9), T.Muted,
 		rect{left.X + 16, y + 2, left.W - 32, 20}, taLeft)
-	p.view.addText(rect{left.X + 16, y + 2, left.W - 32, 20}, "Disk "+fmtRate(s.DiskBps)+", network "+fmtRate(s.NetBps))
+	p.view.addText(rect{left.X + 16, y + 2, left.W - 32, 20}, "Disk "+readingRate(s.DiskBps, s.DiskRateUnavailable)+", network "+readingRate(s.NetBps, s.NetUnavailable))
 
 	p.paintProcesses(cv, s.Top, right)
 }
@@ -639,9 +649,9 @@ func (p *recorderPage) paintProcesses(cv *walk.Canvas, procs []metrics.RecProc, 
 		if showPID {
 			drawText(cv, fmt.Sprint(pr.PID), uiFont(10), T.Muted, rect{pidX, ty, 60, 22}, taRight)
 		}
-		drawText(cv, fmtPct(pr.CPU), uiFont(10), c, rect{cpuX, ty, 48, 22}, taRight)
+		drawText(cv, readingPct(pr.CPU, pr.CPUUnavailable), uiFont(10), c, rect{cpuX, ty, 48, 22}, taRight)
 		drawText(cv, fmtBytes(pr.Mem), uiFont(10), T.Muted, rect{memX, ty, 80, 22}, taRight)
-		p.view.addText(rect{right.X + 16, ty, right.W - 32, 22}, fmt.Sprintf("%s, PID %d, CPU %s, memory %s", pr.Name, pr.PID, fmtPct(pr.CPU), fmtBytes(pr.Mem)))
+		p.view.addText(rect{right.X + 16, ty, right.W - 32, 22}, fmt.Sprintf("%s, PID %d, CPU %s, memory %s", pr.Name, pr.PID, readingPct(pr.CPU, pr.CPUUnavailable), fmtBytes(pr.Mem)))
 		ty += 24
 	}
 }
@@ -686,7 +696,7 @@ func (p *recorderPage) paintCompactDetail(cv *walk.Canvas, s metrics.RecSample, 
 		return
 	}
 	for i, v := range []string{
-		"CPU " + fmtPct(s.CPU), "Memory " + fmtPct(s.Mem), "GPU " + recordedGPUText(s), "Disk " + fmtPct(s.DiskP),
+		"CPU " + readingPct(s.CPU, s.CPUUnavailable), "Memory " + readingPct(s.Mem, s.MemUnavailable), "GPU " + recordedGPUText(s), "Disk " + readingPct(s.DiskP, s.DiskUnavailable),
 	} {
 		cell := rect{row.X + i*row.W/4, row.Y, row.W / 4, row.H}
 		drawText(cv, v, uiFont(10), T.Text, cell, taLeft)
@@ -695,7 +705,7 @@ func (p *recorderPage) paintCompactDetail(cv *walk.Canvas, s metrics.RecSample, 
 	row.Y += 24
 	remaining := panel.Y + panel.H - row.Y
 	if remaining >= 2*row.H+8 || len(s.Top) == 0 && remaining >= row.H {
-		rates := "Disk " + fmtRate(s.DiskBps) + "   Network " + fmtRate(s.NetBps)
+		rates := "Disk " + readingRate(s.DiskBps, s.DiskRateUnavailable) + "   Network " + readingRate(s.NetBps, s.NetUnavailable)
 		drawText(cv, rates, uiFont(9), T.Muted, row, taLeft)
 		p.view.addText(row, rates)
 		row.Y += 28
@@ -704,7 +714,7 @@ func (p *recorderPage) paintCompactDetail(cv *walk.Canvas, s metrics.RecSample, 
 	if remaining >= 94 {
 		p.paintProcesses(cv, s.Top, rect{panel.X, row.Y, panel.W, remaining})
 	} else if len(s.Top) > 0 && remaining >= row.H {
-		top := fmt.Sprintf("Busiest · %s  %s CPU", s.Top[0].Name, fmtPct(s.Top[0].CPU))
+		top := fmt.Sprintf("Busiest · %s  %s CPU", s.Top[0].Name, readingPct(s.Top[0].CPU, s.Top[0].CPUUnavailable))
 		drawText(cv, top, uiFont(9), T.Muted, row, taLeft)
 		p.view.addText(row, top)
 	}

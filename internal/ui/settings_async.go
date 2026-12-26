@@ -83,6 +83,9 @@ func (a *App) applySavedSettings(saved config.Config) {
 		a.alertSince = map[int]int64{}
 		a.alertShown = map[int]time.Time{}
 	}
+	if a.history != nil && previous.HistoryDisk != saved.HistoryDisk {
+		a.history.Persist(saved.HistoryDisk)
+	}
 	if a.rec != nil && previous.RecorderDisk != saved.RecorderDisk {
 		a.rec.SetPersist(saved.RecorderDisk)
 	}
@@ -125,6 +128,9 @@ func (a *App) finishFileWork() {
 	a.ioClosing.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
+	if err := a.diagnosticsJob.wait(ctx); err != nil {
+		debugf("diagnostic shutdown: %v", err)
+	}
 	if err := a.configWrites.close(ctx); err != nil {
 		debugf("settings shutdown: %v", err)
 	}

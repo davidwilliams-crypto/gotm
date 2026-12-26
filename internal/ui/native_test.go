@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"syscall"
 	"testing"
@@ -37,7 +38,16 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	if ctx := win.CreateActCtx(&win.ACTCTX{Flags: 0x10, Source: source}); ctx == win.HANDLE(^uintptr(0)) {
-		panic("could not activate Common Controls v6 test manifest")
+		// A cgo/race test executable can already have a process manifest.
+		// Apply the same dependency on the native test thread in that case.
+		runtime.LockOSThread()
+		threadCtx := win.CreateActCtx(&win.ACTCTX{Source: source})
+		if threadCtx == win.HANDLE(^uintptr(0)) {
+			panic("could not create Common Controls v6 activation context")
+		}
+		if _, ok := win.ActivateActCtx(threadCtx); !ok {
+			panic("could not activate Common Controls v6 test manifest")
+		}
 	}
 	if _, err := walk.InitApp(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

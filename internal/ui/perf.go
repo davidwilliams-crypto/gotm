@@ -263,6 +263,7 @@ func (p *perfPage) pageKey(key walk.Key, mods walk.Modifiers) bool {
 	p.v.invalidate()
 	return true
 }
+
 func (p *perfPage) tick(*metrics.Snapshot) {
 	p.syncHistory()
 	p.v.invalidate()
@@ -276,12 +277,33 @@ func (p *perfPage) capacity() int {
 	return c
 }
 
-func histCPU(h *metrics.HistPoint) float64   { return h.CPU }
-func histMem(h *metrics.HistPoint) float64   { return h.Mem }
-func histDiskR(h *metrics.HistPoint) float64 { return h.DiskR }
-func histDiskW(h *metrics.HistPoint) float64 { return h.DiskW }
-func histNetRx(h *metrics.HistPoint) float64 { return h.NetRx }
-func histNetTx(h *metrics.HistPoint) float64 { return h.NetTx }
+func plottedValue(v float64, missing bool) float64 {
+	if missing {
+		return math.NaN()
+	}
+	return v
+}
+
+func readingPct(v float64, missing bool) string {
+	if missing {
+		return "n/a"
+	}
+	return fmtPct(v)
+}
+
+func readingRate(v float64, missing bool) string {
+	if missing {
+		return "n/a"
+	}
+	return fmtRate(v)
+}
+
+func histCPU(h *metrics.HistPoint) float64   { return plottedValue(h.CPU, h.CPUUnavailable) }
+func histMem(h *metrics.HistPoint) float64   { return plottedValue(h.Mem, h.MemUnavailable) }
+func histDiskR(h *metrics.HistPoint) float64 { return plottedValue(h.DiskR, h.DiskRateUnavailable) }
+func histDiskW(h *metrics.HistPoint) float64 { return plottedValue(h.DiskW, h.DiskRateUnavailable) }
+func histNetRx(h *metrics.HistPoint) float64 { return plottedValue(h.NetRx, h.NetUnavailable) }
+func histNetTx(h *metrics.HistPoint) float64 { return plottedValue(h.NetTx, h.NetUnavailable) }
 func histGPU(h *metrics.HistPoint) float64 {
 	if !h.GPUOK {
 		return math.NaN()
@@ -325,6 +347,9 @@ func (p *perfPage) fixedMax(r int) float64 {
 func (p *perfPage) headline(it resItem, s *metrics.Snapshot) (value, sub string, pct float64) {
 	switch it.kind {
 	case resCPU:
+		if s.CPUUnavailable {
+			return "n/a", "Waiting for CPU readings", 0
+		}
 		speed := ""
 		if len(s.CPUFreq) > 0 {
 			var sum float64
@@ -338,6 +363,9 @@ func (p *perfPage) headline(it resItem, s *metrics.Snapshot) (value, sub string,
 		}
 		return fmt.Sprintf("%.0f%%", s.CPU), fmt.Sprintf("%d logical processors%s", p.app.host.NumCPU, speed), s.CPU
 	case resMem:
+		if s.MemUnavailable {
+			return "n/a", "Memory unavailable", 0
+		}
 		return fmt.Sprintf("%.0f%%", s.Mem.Percent), fmt.Sprintf("%s of %s", fmtBytes(s.Mem.Used), fmtBytes(s.Mem.Total)), s.Mem.Percent
 	case resGPU:
 		if it.gpu >= 0 && it.gpu < len(s.GPUs) {
@@ -352,9 +380,12 @@ func (p *perfPage) headline(it resItem, s *metrics.Snapshot) (value, sub string,
 		}
 		return fmt.Sprintf("%.0f%%", s.GPU.Percent), fmtBytes(s.GPU.MemBytes) + " video memory", s.GPU.Percent
 	case resDisk:
-		return fmt.Sprintf("%.0f%%", s.Disk.Percent), "R " + fmtRate(s.Disk.ReadBps) + "  W " + fmtRate(s.Disk.WriteBps), s.Disk.Percent
+		return readingPct(s.Disk.Percent, s.DiskUnavailable), "R " + readingRate(s.Disk.ReadBps, s.DiskRateUnavailable) + "  W " + readingRate(s.Disk.WriteBps, s.DiskRateUnavailable), s.Disk.Percent
 	}
-	return fmtRate(s.Net.RxBps + s.Net.TxBps), "↓ " + fmtRate(s.Net.RxBps) + "   ↑ " + fmtRate(s.Net.TxBps), 0
+	if s.NetUnavailable {
+		return "n/a", "Network counters unavailable", 0
+	}
+	return fmtRate(s.Net.RxBps + s.Net.TxBps), "↓ " + readingRate(s.Net.RxBps, s.NetUnavailable) + "   ↑ " + readingRate(s.Net.TxBps, s.NetUnavailable), 0
 }
 
 func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
@@ -395,7 +426,9 @@ func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
 	case resCPU:
 		device = trimSpace(p.app.host.CPUName)
 	case resMem:
-		device = fmtBytes(s.Mem.Total) + " installed"
+		if !s.MemUnavailable {
+			device = fmtBytes(s.Mem.Total) + " installed"
+		}
 	case resGPU:
 		device = "All graphics adapters"
 		if cur.gpu >= 0 && cur.gpu < len(s.GPUs) {
@@ -444,7 +477,7 @@ func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
 	if kind == resCPU && p.perCore && len(s.Cores) > 0 {
 		cols = perCoreCols(dw, len(s.Cores), bodyH-minGraph-statH)
 		rows = (len(s.Cores) + cols - 1) / cols
-		cellH = clampI((bodyH-minGraph-statH-8)/rows-6, 28, 52)
+		cellH = clampI((bodyH-minGraph-statH-8)/rows-6, 38, 52)
 		gridH = rows*(cellH+6) + 8
 	}
 	gh := max(minGraph, bodyH-gridH-statH-12)
@@ -470,7 +503,7 @@ func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
 			strokeRound(cv, cr, rSm, T.Edge)
 			vals, ver := p.coreSeries(i)
 			ser := []series{{vals: vals, ver: ver, color: heatColor(c), fill: true}}
-			plotSeries(cv, rect{cr.X + 4, cr.Y + 4, cr.W - 8, cr.H - 8}, ser,
+			plotSeries(cv, rect{cr.X + 4, cr.Y + 21, cr.W - 8, max(1, cr.H-25)}, ser,
 				graphStyle{bg: T.Card, max: 100, capacity: p.capacity(), lineW: 2})
 			label := fmt.Sprintf("CPU %d", i)
 			switch {
@@ -750,9 +783,9 @@ func heatColor(pct float64) walk.Color {
 func (p *perfPage) hoverLabel(cur resItem, h *metrics.HistPoint) string {
 	switch cur.kind {
 	case resCPU:
-		return fmt.Sprintf("%.0f%% CPU", h.CPU)
+		return readingPct(h.CPU, h.CPUUnavailable) + " CPU"
 	case resMem:
-		return fmt.Sprintf("%.0f%% memory", h.Mem)
+		return readingPct(h.Mem, h.MemUnavailable) + " memory"
 	case resGPU:
 		if cur.gpu >= 0 {
 			id := p.app.snap.GPUs[cur.gpu].ID
@@ -768,9 +801,9 @@ func (p *perfPage) hoverLabel(cur resItem, h *metrics.HistPoint) string {
 		}
 		return fmt.Sprintf("%.0f%% GPU", h.GPU)
 	case resDisk:
-		return fmt.Sprintf("R %s · W %s", fmtRate(h.DiskR), fmtRate(h.DiskW))
+		return fmt.Sprintf("R %s · W %s", readingRate(h.DiskR, h.DiskRateUnavailable), readingRate(h.DiskW, h.DiskRateUnavailable))
 	}
-	return fmt.Sprintf("↓ %s · ↑ %s", fmtRate(h.NetRx), fmtRate(h.NetTx))
+	return fmt.Sprintf("↓ %s · ↑ %s", readingRate(h.NetRx, h.NetUnavailable), readingRate(h.NetTx, h.NetUnavailable))
 }
 
 // coreSeries is one logical processor's curve. A point without that core's
@@ -792,7 +825,7 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 	case resCPU:
 		topo := p.app.sensors.Topology()
 		pw := p.app.sensors.Power()
-		add("Utilization", fmtPct(s.CPU))
+		add("Utilization", readingPct(s.CPU, s.CPUUnavailable))
 		if len(s.CPUFreq) > 0 {
 			var sum float64
 			for _, f := range s.CPUFreq {
@@ -808,9 +841,13 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 		if t, _, ok := p.app.sensors.CPUTemperature(); ok {
 			add("CPU temperature", fmt.Sprintf("%.0f °C", t))
 		}
-		add("Processes", fmt.Sprint(s.Mem.Processes))
-		add("Threads", fmt.Sprint(s.Mem.Threads))
-		add("Handles", commaInt(int64(s.Mem.Handles)))
+		if !s.MemUnavailable {
+			add("Processes", fmt.Sprint(s.Mem.Processes))
+		}
+		if !s.MemUnavailable {
+			add("Threads", fmt.Sprint(s.Mem.Threads))
+			add("Handles", commaInt(int64(s.Mem.Handles)))
+		}
 		add("Up time", fmtDur(s.Uptime))
 		if topo.BaseMHz > 0 {
 			add("Base speed", fmt.Sprintf("%.2f GHz", float64(topo.BaseMHz)/1000))
@@ -830,6 +867,10 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 			add("Power plan", pw.Plan)
 		}
 	case resMem:
+		if s.MemUnavailable {
+			add("Memory", "n/a")
+			break
+		}
 		add("In use", fmtBytes(s.Mem.Used))
 		add("Available", fmtBytes(s.Mem.Available))
 		add("Committed", fmtBytes(s.Mem.CommitTotal)+" / "+fmtBytes(s.Mem.CommitLimit))
@@ -837,7 +878,9 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 		add("Paged pool", fmtBytes(s.Mem.KernelPaged))
 		add("Non-paged pool", fmtBytes(s.Mem.KernelNonpaged))
 		add("Installed", fmtBytes(s.Mem.Total))
-		add("Processes", fmt.Sprint(s.Mem.Processes))
+		if !s.MemUnavailable {
+			add("Processes", fmt.Sprint(s.Mem.Processes))
+		}
 	case resGPU:
 		if s.GPU.OK {
 			add("Utilization", fmtPct(s.GPU.Percent))
@@ -850,9 +893,9 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 			add("Dedicated memory in use", "n/a")
 		}
 	case resDisk:
-		add("Active time", fmtPct(s.Disk.Percent))
-		add("Read", fmtRate(s.Disk.ReadBps))
-		add("Write", fmtRate(s.Disk.WriteBps))
+		add("Active time", readingPct(s.Disk.Percent, s.DiskUnavailable))
+		add("Read", readingRate(s.Disk.ReadBps, s.DiskRateUnavailable))
+		add("Write", readingRate(s.Disk.WriteBps, s.DiskRateUnavailable))
 		models := map[int]string{}
 		for _, d := range p.app.sensors.Drives() {
 			models[d.Index] = d.Model
@@ -864,13 +907,13 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 				if m := models[n]; m != "" {
 					name = m + " " + name
 				}
-				add(name, fmt.Sprintf("%.0f%% · R %s · W %s", d.Percent, fmtRate(d.ReadBps), fmtRate(d.WriteBps)))
+				add(name, fmt.Sprintf("%.0f%% · R %s · W %s", d.Percent, readingRate(d.ReadBps, d.ReadUnavailable), readingRate(d.WriteBps, d.WriteUnavailable)))
 			}
 		}
 	case resNet:
-		add("Receive", fmtRate(s.Net.RxBps))
-		add("Send", fmtRate(s.Net.TxBps))
-		add("Total", fmtRate(s.Net.RxBps+s.Net.TxBps))
+		add("Receive", readingRate(s.Net.RxBps, s.NetUnavailable))
+		add("Send", readingRate(s.Net.TxBps, s.NetUnavailable))
+		add("Total", readingRate(s.Net.RxBps+s.Net.TxBps, s.NetUnavailable))
 		add("IP address", p.app.localIP)
 	}
 	return out

@@ -35,9 +35,12 @@ func newServicesTab(a *App) *servicesTab {
 	t.bStart = newButton("Start", "", 94, func() { t.control("start") })
 	t.bStop = newButton("Stop", "", 90, func() { t.control("stop") })
 	t.bRestart = newButton("Restart", "", 108, func() { t.control("restart") })
-	t.bRefr = newButton("Refresh", "", 110, t.load)
+	t.bRefr = newButton("Refresh", "", 110, t.reload)
 	t.bRunning = newButton("Running only", "", 130, func() { t.bRunning.set(true, !t.bRunning.active); t.apply() })
 	t.bRunning.toggle = true
+	t.bStart.tip = "Requires a stopped service with an enabled start type."
+	t.bStop.tip = "Requires a running service that accepts Stop."
+	t.bRestart.tip = "Requires support for Stop and an enabled start type."
 	g.left = []decl.Widget{t.bStart.widget(), t.bStop.widget(), t.bRestart.widget(), t.bRefr.widget(), t.bRunning.widget()}
 
 	g.model.keyCol = 0
@@ -56,11 +59,12 @@ func newServicesTab(a *App) *servicesTab {
 }
 
 func (t *servicesTab) build() decl.Widget { return t.gridPage.build() }
-func (t *servicesTab) reload()            { t.load() }
+func (t *servicesTab) reload()            { t.read(metrics.RefreshServices) }
 func (t *servicesTab) init() {
 	t.gridPage.init()
 	t.updateButtons()
 }
+
 func (t *servicesTab) shown() { t.syncPaint(); t.load() }
 
 // tick refreshes the list every few seconds while the page is open.
@@ -70,7 +74,8 @@ func (t *servicesTab) tick(*metrics.Snapshot) {
 	}
 }
 
-func (t *servicesTab) load() {
+func (t *servicesTab) load() { t.read(metrics.ListServices) }
+func (t *servicesTab) read(listServices func() ([]metrics.Service, error)) {
 	if t.loading {
 		return
 	}
@@ -81,7 +86,7 @@ func (t *servicesTab) load() {
 	}
 	t.lastLoad = time.Now()
 	go func() {
-		list, err := metrics.ListServices()
+		list, err := listServices()
 		t.app.mw.Synchronize(func() {
 			t.loading = false
 			t.bRefr.set(true, false)
@@ -132,16 +137,41 @@ func (t *servicesTab) selectedService() (name, state string) {
 	return "", ""
 }
 
+func serviceCan(s metrics.Service, action string) bool {
+	startable := s.StartType != "" && s.StartType != "Disabled"
+	switch action {
+	case "start":
+		return s.State == "Stopped" && startable
+	case "stop":
+		return s.State == "Running" && s.CanStop
+	case "restart":
+		return s.State == "Running" && s.CanStop && startable
+	}
+	return false
+}
+
+func (t *servicesTab) canControl(action string) bool {
+	if t.busy {
+		return false
+	}
+	name, _ := t.selectedService()
+	for _, s := range t.all {
+		if s.Name == name {
+			return serviceCan(s, action)
+		}
+	}
+	return false
+}
+
 func (t *servicesTab) updateButtons() {
-	name, state := t.selectedService()
-	t.bStart.set(!t.busy && name != "" && state == "Stopped", false)
-	t.bStop.set(!t.busy && name != "" && state == "Running", false)
-	t.bRestart.set(!t.busy && name != "" && state == "Running", false)
+	t.bStart.set(t.canControl("start"), false)
+	t.bStop.set(t.canControl("stop"), false)
+	t.bRestart.set(t.canControl("restart"), false)
 }
 
 func (t *servicesTab) control(action string) {
 	name, _ := t.selectedService()
-	if name == "" || t.busy {
+	if name == "" || !t.canControl(action) {
 		return
 	}
 	if action != "start" && !t.app.confirm("Services",

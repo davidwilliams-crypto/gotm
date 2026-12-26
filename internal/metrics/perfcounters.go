@@ -18,14 +18,17 @@ type NamedValue struct {
 
 // DiskStat is the per-physical-disk activity ("0 C: D:" style instance names).
 type DiskStat struct {
-	Name     string  `json:"name"`
-	Percent  float64 `json:"percent"`
-	ReadBps  float64 `json:"readBps"`
-	WriteBps float64 `json:"writeBps"`
+	ReadUnavailable  bool    `json:"readUnavailable,omitempty"`
+	WriteUnavailable bool    `json:"writeUnavailable,omitempty"`
+	Name             string  `json:"name"`
+	Percent          float64 `json:"percent"`
+	ReadBps          float64 `json:"readBps"`
+	WriteBps         float64 `json:"writeBps"`
 }
 
 // perfSample is everything one PDH collection yields.
 type perfSample struct {
+	Missing
 	Disk       DiskInfo
 	Net        NetInfo
 	GPU        GPUInfo
@@ -106,6 +109,7 @@ func (pc *perfCounters) close() {
 
 func (pc *perfCounters) read() perfSample {
 	var out perfSample
+	out.DiskUnavailable, out.DiskRateUnavailable, out.NetUnavailable = true, true, true
 	if pc == nil {
 		return out
 	}
@@ -116,27 +120,34 @@ func (pc *perfCounters) read() perfSample {
 		out.GPU = summarizeGPUs(out.GPUs)
 		return out
 	}
+	rdOK, wrOK, rxOK, txOK := false, false, false, false
 	if v, ok := pc.diskR.value(); ok {
+		rdOK = true
 		out.Disk.ReadBps = math.Round(v)
 	}
 	if v, ok := pc.diskW.value(); ok {
+		wrOK = true
 		out.Disk.WriteBps = math.Round(v)
 	}
 	for _, it := range pc.netRx.values() {
 		if !skipNIC(it.Instance) {
+			rxOK = true
 			out.Net.RxBps += it.Value
 		}
 	}
 	for _, it := range pc.netTx.values() {
 		if !skipNIC(it.Instance) {
+			txOK = true
 			out.Net.TxBps += it.Value
 		}
 	}
+	out.NetUnavailable = !rxOK || !txOK
+	out.DiskRateUnavailable = !rdOK || !wrOK
 	out.Net.RxBps, out.Net.TxBps = math.Round(out.Net.RxBps), math.Round(out.Net.TxBps)
 
 	// GPU engines are named
 	//   pid_<pid>_luid_<hi>_<lo>_phys_<n>_eng_<n>_engtype_<type>
-	// A process's utilisation is the busiest engine type (summed within a type);
+	// A process's utilisation is the busiest individual engine;
 	// the system figure is the busiest single engine across all processes.
 	// The process table's GPU column comes out of the same pass, over the same
 	// display-adapter set as the cards and recorder: unrelated PDH devices must
@@ -207,6 +218,7 @@ func (pc *perfCounters) read() perfSample {
 		}
 		active := round1(math.Max(0, math.Min(100, 100-it.Value)))
 		out.PerDisk = append(out.PerDisk, DiskStat{Name: it.Instance, Percent: active})
+		out.DiskUnavailable = false
 		out.Disk.Percent = math.Max(out.Disk.Percent, active) // the busiest disk, as Task Manager's summary
 	}
 	slices.SortFunc(out.PerDisk, func(a, b DiskStat) int { return strings.Compare(a.Name, b.Name) })
@@ -223,8 +235,11 @@ func (pc *perfCounters) read() perfSample {
 		wr[it.Instance] = it.Value
 	}
 	for i := range out.PerDisk {
-		out.PerDisk[i].ReadBps = math.Round(rd[out.PerDisk[i].Name])
-		out.PerDisk[i].WriteBps = math.Round(wr[out.PerDisk[i].Name])
+		d := &out.PerDisk[i]
+		read, hasRead := rd[d.Name]
+		write, hasWrite := wr[d.Name]
+		d.ReadUnavailable, d.WriteUnavailable = !hasRead, !hasWrite
+		d.ReadBps, d.WriteBps = math.Round(read), math.Round(write)
 	}
 	return out
 }

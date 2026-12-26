@@ -34,7 +34,10 @@ func (a *App) paintSidebar(cv *walk.Canvas, w, h int) {
 	if h < 540 {
 		brandH, sectionH, gap = 46, 18, 5
 	}
-	itemH := clampI((h-brandH-2*sectionH-2*gap-8)/pgCount, 24, 40)
+	if h < 425 {
+		brandH, sectionH, gap = 46, 0, 1
+	}
+	itemH := clampI((h-brandH-2*sectionH-2*gap-8)/pgCount, 23, 40)
 	if mark := brandIcon(); mark != nil {
 		_ = cv.DrawImageStretchedPixels(mark, rect{18, (brandH - 32) / 2, 32, 32}.wr())
 	} else if a.mw != nil && a.mw.Icon() != nil {
@@ -47,6 +50,9 @@ func (a *App) paintSidebar(cv *walk.Canvas, w, h int) {
 
 	y := brandH
 	section := func(name string) {
+		if sectionH == 0 {
+			return
+		}
 		r := rect{20, y, w - 36, sectionH}
 		drawText(cv, name, uiSemibold(8), T.Muted, r, taLeft)
 		v.addText(r, name)
@@ -90,7 +96,7 @@ func (a *App) paintSidebar(cv *walk.Canvas, w, h int) {
 	}
 	y += gap
 	section("Insights")
-	for i := pgPower; i <= pgDisk; i++ {
+	for i := pgPower; i <= pgDiagnostics; i++ {
 		item(i, y)
 		y += itemH
 	}
@@ -167,14 +173,22 @@ func (a *App) paintFooter(cv *walk.Canvas, w, h int, page int) {
 	if s == nil {
 		live, dot = "Starting…", T.Muted
 	}
+	if page == pgProcesses && a.procs != nil && a.procs.frozen != nil {
+		live, dot = "Frozen", T.Warn
+	}
 	lw := textWidth(cv, live, uiSemibold(9)) + 4
 	fillRound(cv, rect{16, h/2 - 3, 6, 6}, 3, dot)
 	drawText(cv, live, uiSemibold(9), T.Text, rect{28, 0, lw, h}, taLeft)
 	v.addText(rect{16, 0, lw + 12, h}, live)
 	x := 28 + lw + 14
 	if s != nil && rr.X-x > 96 {
-		details := fmt.Sprintf("%d processes", s.Mem.Processes)
-		if rr.X-x >= 510 {
+		details := fmt.Sprintf("%d processes", len(s.Procs))
+		if s.ProcessesUnavailable {
+			details = "Process list unavailable"
+		} else if !s.MemUnavailable {
+			details = fmt.Sprintf("%d processes", s.Mem.Processes)
+		}
+		if rr.X-x >= 510 && !s.MemUnavailable {
 			details += fmt.Sprintf("   ·   %d threads", s.Mem.Threads)
 			if a.localIP != "" && rr.X-x >= 610 {
 				details += "   ·   " + a.localIP
@@ -238,14 +252,27 @@ func alertValue(s *metrics.Snapshot, metric string) float64 {
 // checkAlerts runs on every tick, visible or not. Its per-rule state lives in
 // the App's maps (reset only when the rules change), and nothing is formatted
 // unless a rule is firing.
-func (a *App) checkAlerts(s *metrics.Snapshot) {
+func (a *App) checkAlerts(s *metrics.Snapshot) { a.advanceAlerts(s, true) }
+func (a *App) advanceAlerts(s *metrics.Snapshot, render bool) {
+	if s.Pending {
+		return
+	}
+	gap := int64(a.cfg.RefreshMs)
+	if gap < 1 {
+		gap = 1000
+	}
+	if s.T < a.lastAlertT || s.T-a.lastAlertT > gap*2+250 || (a.lastAlertSeq > 0 && s.Sequence != a.lastAlertSeq+1) {
+		clear(a.alertSince)
+	}
+	a.lastAlertT, a.lastAlertSeq = s.T, s.Sequence
 	if a.alertSince == nil {
 		a.alertSince = map[int]int64{}
 	}
 	first, firing := "", 0
 	for i, al := range a.cfg.Alerts {
 		v := alertValue(s, al.Metric)
-		if !al.Enabled || (al.Metric == "gpu" && !s.GPU.OK) || v <= al.Above {
+		missing := (al.Metric == "cpu" && s.CPUUnavailable) || (al.Metric == "mem" && s.MemUnavailable) || (al.Metric == "disk" && s.DiskUnavailable) || (al.Metric == "gpu" && !s.GPU.OK)
+		if !al.Enabled || missing || !(v > al.Above) {
 			delete(a.alertSince, i)
 			continue
 		}
@@ -253,6 +280,9 @@ func (a *App) checkAlerts(s *metrics.Snapshot) {
 		if !ok {
 			since = s.T
 			a.alertSince[i] = since
+		}
+		if !render {
+			continue
 		}
 		secs := (s.T - since) / 1000
 		if secs < int64(al.ForSeconds) {
@@ -274,6 +304,9 @@ func (a *App) checkAlerts(s *metrics.Snapshot) {
 			a.alertShown[i] = time.Now()
 			_ = a.tray.ShowWarning("gotm alert", msg)
 		}
+	}
+	if !render {
+		return
 	}
 	text := first
 	if firing > 1 {
@@ -342,7 +375,14 @@ func (a *App) showWindow() {
 // Explorer is busy, so it is made only when the displayed (rounded) text
 // changes, and at most once per trayTipInterval.
 func (a *App) updateTray(s *metrics.Snapshot) {
-	if a.tray != nil && a.tip.offer(s.CPU, s.Mem.Percent, time.Now()) {
+	cpu, mem := s.CPU, s.Mem.Percent
+	if s.CPUUnavailable {
+		cpu = -1
+	}
+	if s.MemUnavailable {
+		mem = -1
+	}
+	if a.tray != nil && a.tip.offer(cpu, mem, time.Now()) {
 		_ = a.tray.SetToolTip(a.tip.text())
 	}
 }
@@ -379,5 +419,11 @@ func (t *trayTip) flush(now time.Time) bool {
 }
 
 func (t *trayTip) text() string {
-	return fmt.Sprintf("gotm — CPU %.0f%% · RAM %.0f%%", t.shownCPU, t.shownRAM)
+	pct := func(x float64) string {
+		if x < 0 {
+			return "n/a"
+		}
+		return fmt.Sprintf("%.0f%%", x)
+	}
+	return "gotm — CPU " + pct(t.shownCPU) + " · RAM " + pct(t.shownRAM)
 }
