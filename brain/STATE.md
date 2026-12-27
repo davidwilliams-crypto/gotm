@@ -1,7 +1,7 @@
 ## Objective
 gotm is your own Windows task manager in Go: a native Win32 application (no browser, no local server) over a metrics core that reads the system directly. Built clean-room, using TMOG only as a feature-category and design inspiration.
 
-## Status (2026-12-26) — Material 3 redesign on branch design/material3 (committed there; not merged or pushed, awaiting your OK)
+## Status (2026-12-26) — Material 3 redesign merged to main, pushed and installed on this PC (not released, awaiting your OK)
 - The whole UI now follows Material 3 and replaces Meridian: tonal colour scheme, pill navigation and buttons, rounded page pane and cards, search bars, switches, connected button groups, filter chips, progress bars with a stop dot, flat table headers and taller rows.
 - New Settings > Appearance: System / Light / Dark theme and six colours, applied live. Dark and gotm blue stay the default (`theme` and `accent` in config.json).
 - Colours are computed from one seed by internal/material (Google's HCT colour space, Vibrant variant). internal/ui/theme.go maps the roles to the palette.
@@ -11,6 +11,7 @@ gotm is your own Windows task manager in Go: a native Win32 application (no brow
 - Settings > Replace Task Manager is a switch with one fixed name (it used to read "Restore Windows Task Manager" while on).
 - Second pass (2026-12-26): painted scroll bars instead of the system's, themed dialogs and message boxes, notes on empty tables, one drawn check mark everywhere, share bars in Disk space, two-column facts for disks, separate GPU clock and fan facts, recorder chart no longer hides the memory and GPU lines, window can be narrowed again after being wide. Page names are in sentence case.
 - Memory safety: a Go variable's address in a window message goes through `sendPtr` (internal/ui/sendptr.go), never win.SendMessage. Walk itself still has unprotected calls (see next.md).
+- Installed 2026-12-26: 0.9.14-preview built from merge 1a00b05 (unsigned) in C:\Program Files\gotm; Task Manager replacement still on, settings kept. The kit it replaced is in dist\preview\gotm-0.9.14-before-material3 (its setup puts the old version back).
 - Verified 2026-12-26: gofmt, go vet, build and the full test suite. All 14 pages in dark, 8 in light, green, high contrast, 640x420 up to 1280x800, 100% scaling by Windows' emulation, live switch dark to light and light to System, dialogs, menus, focus rings, thumb dragging, a 14-minute recording made from sample data, a real folder scan.
 - Not checked: Narrator, a real screen at 100%, moving between screens with different scaling, a recording left running for hours.
 - Known, also in the old version: when another program captures the window with PrintWindow, the sidebar can come out empty until it next repaints. Once the Stop button on Disk space did too; watching that button on screen (360 looks during 30 scans) showed nothing wrong.

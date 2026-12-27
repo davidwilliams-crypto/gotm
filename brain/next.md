@@ -1,12 +1,13 @@
 # Next
 
-## Material 3 design (2026-12-26, branch design/material3)
+## Material 3 design (2026-12-26, merged to main)
 - [?] Colour engine and schemes (internal/material), dark, light and high contrast (internal/ui/theme.go)
 - [?] Navigation, buttons, cards, tables, headers and search bars
 - [?] Performance, Settings, Disk space and Flight recorder pages
 - [?] Appearance settings: theme and colour, applied live
 - [?] Commit the redesign and the second pass on design/material3
-- [ ] Look it over in the running app, then decide: merge to main and push
+- [?] Merge to main, push, install on this PC (0.9.14-preview from 1a00b05)
+- [ ] Look it over in the installed app
 - [?] Toolbars that wrap in narrow windows (internal/ui/grid.go), clearer selected row in light theme
 - [?] Second pass: scroll bars, dialogs, empty states, check marks, disk and GPU facts, share bars, small windows (internal/ui)
 - [?] Connections columns, graph labels, high-contrast dialog buttons (internal/ui)
