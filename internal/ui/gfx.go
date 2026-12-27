@@ -50,9 +50,22 @@ type rect struct{ X, Y, W, H int }
 
 func (r rect) px() rect { return rect{sc(r.X), sc(r.Y), sc(r.W), sc(r.H)} }
 
-// wr converts to a device-pixel walk.Rectangle (scaling from design units).
+// edgeW and edgeH are the size in pixels of the canvas being painted. A canvas
+// is rarely a whole number of design units, so its size in units is rounded up.
+var edgeW, edgeH int
+
+// wr converts to a device-pixel walk.Rectangle (scaling from design units). A
+// shape that ends at the canvas's edge ends there exactly: the round end of a
+// button must not lose the last pixel or two to rounding.
 func (r rect) wr() walk.Rectangle {
 	p := r.px()
+	most := int(math.Ceil(gs))
+	if over := p.X + p.W - edgeW; edgeW > 0 && over > 0 && over <= most {
+		p.W -= over
+	}
+	if over := p.Y + p.H - edgeH; edgeH > 0 && over > 0 && over <= most {
+		p.H -= over
+	}
 	return walk.Rectangle{X: p.X, Y: p.Y, Width: p.W, Height: p.H}
 }
 func (r rect) contains(x, y int) bool {
@@ -103,38 +116,6 @@ func fillRectPixels(hdc win.HDC, w walk.Rectangle, c walk.Color) {
 	win.FillRect(hdc, &rc, win.HBRUSH(dcBrush(hdc, c)))
 }
 
-// capRadius keeps a corner radius within half the shape's shorter side, so a
-// Meridian radius never exceeds what the shape can hold and rFull gives a pill.
-func capRadius(r rect, radius int) int {
-	return max(0, min(radius, min(r.W, r.H)/2))
-}
-
-func fillRound(cv *walk.Canvas, r rect, radius int, c walk.Color) {
-	if r.W <= 0 || r.H <= 0 {
-		return
-	}
-	hdc, w, e := cv.HDC(), r.wr(), int32(sc(capRadius(r, radius))*2)
-	oldBrush := win.SelectObject(hdc, dcBrush(hdc, c))
-	oldPen := win.SelectObject(hdc, win.GetStockObject(win.NULL_PEN))
-	// A null pen leaves the right and bottom edge unpainted: extend by one
-	// pixel, exactly as walk's FillRoundedRectanglePixels did.
-	win.RoundRect(hdc, int32(w.X), int32(w.Y), int32(w.X+w.Width+1), int32(w.Y+w.Height+1), e, e)
-	win.SelectObject(hdc, oldPen)
-	win.SelectObject(hdc, oldBrush)
-}
-
-func strokeRound(cv *walk.Canvas, r rect, radius int, c walk.Color) {
-	if r.W <= 1 || r.H <= 1 {
-		return
-	}
-	hdc, w, e := cv.HDC(), r.wr(), int32(sc(capRadius(r, radius))*2)
-	oldBrush := win.SelectObject(hdc, win.GetStockObject(win.NULL_BRUSH))
-	oldPen := win.SelectObject(hdc, dcPen(hdc, c))
-	win.RoundRect(hdc, int32(w.X), int32(w.Y), int32(w.X+w.Width-1), int32(w.Y+w.Height-1), e, e)
-	win.SelectObject(hdc, oldPen)
-	win.SelectObject(hdc, oldBrush)
-}
-
 func hline(cv *walk.Canvas, x1, x2, y int, c walk.Color) {
 	linePixels(cv.HDC(), sc(x1), sc(y), sc(x2), sc(y), c)
 }
@@ -156,6 +137,10 @@ const (
 
 func drawText(cv *walk.Canvas, s string, f *walk.Font, c walk.Color, r rect, flags walk.DrawTextFormat) {
 	if s == "" || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	if f.Family() == iconFamily() {
+		drawTextPixels(cv.HDC(), s, glyphFont(f, cv.DPI()), c, r.wr(), win.DT_CENTER|win.DT_VCENTER|win.DT_SINGLELINE)
 		return
 	}
 	_ = cv.DrawTextPixels(s, f, c, r.wr(), flags|walk.TextEndEllipsis)
@@ -192,6 +177,25 @@ type measureFontKey struct {
 // bounded by the interned fonts times the DPIs seen, and lives as long as
 // walk's own handles do.
 var measureFonts = map[measureFontKey]win.HFONT{}
+
+// glyphFonts are the icon faces with greyscale smoothing. ClearType tints the
+// thin strokes of an icon, which shows as pink and blue edges on a check mark.
+var glyphFonts = map[measureFontKey]win.HFONT{}
+
+func glyphFont(f *walk.Font, dpi int) win.HFONT {
+	textWidthMu.Lock()
+	defer textWidthMu.Unlock()
+	k := measureFontKey{f, dpi}
+	h, ok := glyphFonts[k]
+	if !ok {
+		if lf := f.LOGFONTForDPI(dpi); lf != nil {
+			lf.LfQuality = win.ANTIALIASED_QUALITY
+			h = win.CreateFontIndirect(lf)
+			glyphFonts[k] = h
+		}
+	}
+	return h
+}
 
 func measureFont(f *walk.Font, dpi int) win.HFONT {
 	k := measureFontKey{f, dpi}

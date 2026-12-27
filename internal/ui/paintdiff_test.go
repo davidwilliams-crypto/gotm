@@ -225,10 +225,10 @@ func TestNativeListPaintsOnlyInvalidatedItems(t *testing.T) {
 		pump := func(d time.Duration) {
 			until := time.Now().Add(d)
 			for time.Now().Before(until) {
-				var msg win.MSG
-				if win.PeekMessage(&msg, 0, 0, 0, win.PM_REMOVE) {
-					win.TranslateMessage(&msg)
-					win.DispatchMessage(&msg)
+				msg := &pumpMsg
+				if win.PeekMessage(msg, 0, 0, 0, win.PM_REMOVE) {
+					win.TranslateMessage(msg)
+					win.DispatchMessage(msg)
 				} else {
 					time.Sleep(time.Millisecond)
 				}
@@ -362,7 +362,7 @@ func TestNotificationRepaintDoesNotFlushBands(t *testing.T) {
 			}
 		}
 		nm := win.NMLISTVIEW{Hdr: win.NMHDR{HwndFrom: lv, Code: win.LVN_COLUMNCLICK}, ISubItem: 1}
-		win.SendMessage(tv.Handle(), win.WM_NOTIFY, 0, uintptr(unsafe.Pointer(&nm)))
+		sendPtr(tv.Handle(), win.WM_NOTIFY, 0, uintptr(unsafe.Pointer(&nm)))
 		if m.sortCol != 1 || cell(m.rows[2], 0) != "row14" || cell(m.rows[14], 0) != "row2" {
 			t.Errorf("header click did not sort: col %d, rows 2/14 = %s/%s", m.sortCol, cell(m.rows[2], 0), cell(m.rows[14], 0))
 			return

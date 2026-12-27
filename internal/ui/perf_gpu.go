@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/tailscale/walk"
 
@@ -80,24 +81,22 @@ func gpuShared(x *metrics.GPUHist) float64 {
 	return x.Shr
 }
 
-func gpuFacts(g *metrics.GPUAdapter) [][2]string {
-	var out [][2]string
-	add := func(k, v string) { out = append(out, [2]string{k, v}) }
+func gpuFacts(g *metrics.GPUAdapter) []fact {
+	var out []fact
+	add := func(k, v string) { out = append(out, fact{name: k, value: v}) }
 	// Utilization, vendor and memory are already on screen (headline, subtitle,
 	// memory graph captions), so the fact grid keeps to what is not.
 	notExposed := "Unavailable"
 	if g.Vendor == "Intel" {
 		notExposed = "Unavailable on Intel"
 	}
-	switch {
-	case g.HasClock && (g.HasMemClock || g.MemClockMHz > 0):
-		add("Clock speed", fmt.Sprintf("%.0f MHz · mem %.0f", g.ClockMHz, g.MemClockMHz))
-	case g.HasMemClock && !g.HasClock:
-		add("Clock speed", fmt.Sprintf("Memory %.0f MHz", g.MemClockMHz))
-	case g.HasClock:
-		add("Clock speed", fmt.Sprintf("%.0f MHz", g.ClockMHz))
-	default:
-		add("Clock speed", notExposed)
+	clock := notExposed
+	if g.HasClock {
+		clock = commaInt(int64(g.ClockMHz+0.5)) + " MHz"
+	}
+	add("Clock speed", clock)
+	if g.HasMemClock || g.MemClockMHz > 0 {
+		add("Memory clock", commaInt(int64(g.MemClockMHz+0.5))+" MHz")
 	}
 	powerLabel := "Power draw"
 	if g.Vendor == "AMD" && g.HasPower {
@@ -113,31 +112,39 @@ func gpuFacts(g *metrics.GPUAdapter) [][2]string {
 	default:
 		add("Power draw", notExposed)
 	}
-	fan := ""
-	switch {
-	case g.HasFan && g.FanRPM > 0:
-		fan = fmt.Sprintf(" · fan %.0f rpm", g.FanRPM)
-	case g.HasFan:
-		fan = fmt.Sprintf(" · fan %.0f%%", g.FanPct)
-	}
 	switch {
 	case g.HasTemp && g.HasHotspot:
-		add("Temperature", fmt.Sprintf("%.0f °C · hotspot %.0f%s", g.TempC, g.HotspotC, fan))
+		add("Temperature", fmt.Sprintf("%.0f °C · hotspot %.0f °C", g.TempC, g.HotspotC))
 	case g.HasTemp:
-		add("Temperature", fmt.Sprintf("%.0f °C%s", g.TempC, fan))
+		add("Temperature", fmt.Sprintf("%.0f °C", g.TempC))
 	default:
 		add("Temperature", notExposed)
+	}
+	switch {
+	case g.HasFan && g.FanRPM > 0:
+		add("Fan", commaInt(int64(g.FanRPM+0.5))+" rpm")
+	case g.HasFan:
+		add("Fan", fmt.Sprintf("%.0f%%", g.FanPct))
 	}
 	if g.Driver != "" {
 		add("Driver version", g.Driver)
 	}
 	if g.DriverDate != "" {
-		add("Driver date", g.DriverDate)
+		add("Driver date", isoDate(g.DriverDate))
 	}
 	if g.Location != "" {
 		add("Physical location", "PCI bus "+g.Location)
 	}
 	return out
+}
+
+// isoDate writes the date of a driver, month first in the registry, the way
+// the rest of gotm does.
+func isoDate(s string) string {
+	if t, err := time.Parse("1-2-2006", s); err == nil {
+		return t.Format(time.DateOnly)
+	}
+	return s
 }
 
 func memPair(used, total uint64) string {
@@ -157,8 +164,7 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 
 	facts := gpuFacts(g)
 	factCols := clampI(dw/170, 2, 4)
-	factRows := (len(facts) + factCols - 1) / factCols
-	factH := factRows*46 + 4
+	factH := factsHeight(facts, factCols)
 	memH := clampI((h-top)/5, 66, 92)
 	cols := clampI(dw/136, 1, 5)
 	engineRows := (len(g.Engines) + cols - 1) / cols
@@ -189,25 +195,16 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 	if available {
 		drawText(cv, "Utilization", uiSemibold(9), T.Muted, rect{x0, y, dw - 178, 24}, taLeft)
 		if len(g.Engines) > 0 {
-			ov := rect{x0 + dw - 170, y, 80, 24}
+			ov := rect{x0 + dw - 170, y, 82, 24}
 			en := rect{x0 + dw - 86, y, 86, 24}
-			for _, c := range []struct {
+			for i, c := range []struct {
 				r        rect
 				text, id string
 				on       bool
 			}{{ov, "Overall", "gpuview:overall", p.gpuOver}, {en, "Engines", "gpuview:engines", !p.gpuOver}} {
-				fill, ink := T.Sunken, T.Muted
-				if c.on {
-					fill, ink = T.Accent, T.OnAccent
-				} else if highContrast {
-					ink = T.Text
-				}
-				fillRound(cv, c.r, rSm, fill)
-				if highContrast && !c.on {
-					strokeRound(cv, c.r, rSm, T.Stroke)
-				}
-				drawText(cv, c.text, uiSemibold(9), ink, c.r, taCenter)
+				groupItem(cv, c.r, c.text, c.on, v.hover == c.id, i == 0, i == 1)
 				v.addItem(c.r, c.id, c.text+" graph", ctlRadioButton, c.on)
+				v.ringCorners(groupCorners(c.on, i == 0, i == 1))
 			}
 		}
 		y += 28
@@ -218,7 +215,7 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 		// Scrolled out of view.
 	case !available:
 		fillRound(cv, area, rLg, T.Card)
-		strokeRound(cv, area, rLg, T.Edge)
+		cardEdge(cv, area, rLg)
 		drawText(cv, "Utilization unavailable", uiFont(10), T.Muted, area.inset(10), taLeft)
 		v.addText(area, "Utilization unavailable")
 	case p.gpuOver || len(g.Engines) == 0:
@@ -245,7 +242,7 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 			plotSeries(cv, rect{cr.X + 4, cr.Y + 4, cr.W - 8, cr.H - 8},
 				[]series{{vals: vals, ver: ver, color: heatColorGPU(e.Pct), fill: true}},
 				graphStyle{bg: T.Card, max: 100, capacity: p.capacity(), lineW: 2})
-			strokeRound(cv, cr, rMd, T.Edge)
+			cardEdge(cv, cr, rMd)
 			drawText(cv, name, uiFont(8), T.Muted, rect{cr.X + 8, cr.Y + 3, cr.W - 50, 16}, taLeft)
 			pt := "0%"
 			if e.Pct >= 0.05 {
@@ -274,7 +271,7 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 		if cr.Y+cr.H <= visibleTop || cr.Y >= h {
 			continue
 		}
-		fillRound(cv, cr, rSm, T.Card) // a graph tile: the plot reaches the corners
+		fillRound(cv, cr, rMd, T.Card)
 		col := T.GPU
 		if m.colorIsMem {
 			col = T.Mem
@@ -298,7 +295,7 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 		plotSeries(cv, rect{cr.X + 4, plotY, cr.W - 8, cr.Y + cr.H - plotY - 4},
 			[]series{{vals: vals, ver: ver, color: col, fill: true}},
 			graphStyle{bg: T.Card, max: float64(m.tot), capacity: p.capacity(), grid: true, lineW: 2})
-		strokeRound(cv, cr, rSm, T.Edge)
+		cardEdge(cv, cr, rMd)
 		drawText(cv, m.title, uiFont(8), T.Muted, label, taLeft)
 		drawText(cv, caption, uiFont(9), T.Text, valueRect, align)
 		v.addText(cr, m.title+": "+caption)
@@ -306,21 +303,16 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 	y += memH + gap
 
 	// ---- facts -----------------------------------------------------------------
-	cw := dw / factCols
-	for i, f := range facts {
-		sx := x0 + (i%factCols)*cw
-		sy := y + (i/factCols)*46
-		drawText(cv, f[0], uiFont(9), T.Muted, rect{sx, sy, cw - 12, 16}, taLeft)
-		drawText(cv, f[1], uiFont(11), T.Text, rect{sx, sy + 18, cw - 12, 24}, taLeft)
-		v.addText(rect{sx, sy, cw - 12, 42}, f[0]+": "+f[1])
-	}
+	p.paintFacts(cv, rect{x0, y, dw, factH}, facts, factCols, visibleTop, h)
 	y += factH + gap
 
 	// ---- who is using the memory -------------------------------------------------
 	p.gpuRows, p.gpuProcs = procRows, len(g.Procs)
 	p.clampGPUScroll()
 	hdr := rect{x0, y, dw, 26}
-	fillRound(cv, hdr, rSm, T.Card)
+	fillRound(cv, rect{x0, y, dw, 36 + procRows*20}, rLg, T.Card)
+	cardEdge(cv, rect{x0, y, dw, 36 + procRows*20}, rLg)
+	hline(cv, x0+8, x0+dw-8, y+27, T.Line)
 	title := "Processes"
 	if len(g.Procs) > procRows {
 		end := p.gpuScroll + procRows
@@ -329,16 +321,16 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 		}
 		title += fmt.Sprintf("  %d–%d/%d", p.gpuScroll+1, end, len(g.Procs))
 	}
-	drawText(cv, title, uiSemibold(9), T.Text, rect{hdr.X + 8, hdr.Y + 4, dw*36/100 - 12, 18}, taLeft)
+	drawText(cv, title, uiSemibold(9), T.Text, rect{hdr.X + 14, hdr.Y + 5, dw*36/100 - 18, 18}, taLeft)
 	v.addText(hdr, "Memory and engine use by process. "+title)
-	colName, colPID, colDed, colShr, colPct := x0+8, x0+dw*36/100, x0+dw*49/100, x0+dw*69/100, x0+dw*87/100
+	colName, colPID, colDed, colShr, colPct := x0+14, x0+dw*36/100, x0+dw*49/100, x0+dw*69/100, x0+dw*87/100
 	for _, c := range []struct {
 		x, end int
 		text   string
 	}{{colPID, colDed, "PID"}, {colDed, colShr, "Dedicated"}, {colShr, colPct, "Shared"}, {colPct, x0 + dw, "Engine"}} {
 		drawText(cv, c.text, uiFont(8), T.Muted, rect{c.x, hdr.Y + 6, c.end - c.x - 2, 16}, taLeft)
 	}
-	ry := y + 30
+	ry := y + 32
 	if len(g.Procs) == 0 {
 		drawText(cv, "No per-process GPU activity reported.", uiFont(9), T.Muted, rect{colName, ry + 2, dw - 16, 18}, taLeft)
 		v.addText(rect{colName, ry + 2, dw - 16, 18}, "No per-process GPU activity reported.")
@@ -358,7 +350,7 @@ func (p *perfPage) paintGPUBody(cv *walk.Canvas, cur resItem, x0, dw, top, h int
 	for _, pr := range g.Procs[p.gpuScroll:end] {
 		if t := pr.Dedicated + pr.Shared; t > 0 {
 			bw := int(float64(colPID-colName-12) * float64(t) / float64(maxMem))
-			fillRound(cv, rect{colName, ry + 17, bw, 2}, 1, blend(T.GPU, T.Bg, 0.45))
+			fillRound(cv, rect{colName, ry + 17, bw, 2}, 1, blend(T.GPU, T.Card, 0.45))
 		}
 		drawText(cv, pr.Name, uiFont(9), T.Text, rect{colName, ry, colPID - colName - 12, 16}, taLeft)
 		drawText(cv, fmt.Sprint(pr.PID), uiFont(9), T.Muted, rect{colPID, ry, colDed - colPID - 2, 16}, taLeft)

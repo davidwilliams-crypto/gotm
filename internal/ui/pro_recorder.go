@@ -29,6 +29,7 @@ type recorderPage struct {
 
 	bRec, bMark, bExport, bDisk, bClear *button
 	bRange                              [4]*button
+	bar                                 []*button
 	rangeChoices                        [4]int
 
 	// shownState is what the last invalidation showed; sync repaints only
@@ -77,12 +78,14 @@ func newRecorderPage(a *App) *recorderPage {
 		}
 	}
 
-	p.bRec = newButton("Start recording", "", 150, func() {
+	p.bRec = newButton("Start recording", "", func() {
 		a.rec.SetEnabled(!a.rec.Enabled())
 		p.sync()
 	})
+	p.bRec.accent = true
+	p.bRec.also = []string{"Recording"}
 	p.bRec.tip = "Start or pause recording (Space)"
-	p.bMark = newButton("Add marker", "", 132, func() {
+	p.bMark = newButton("Add marker", "", func() {
 		when := time.Now().UnixMilli()
 		if !p.live && p.selT != 0 {
 			when = p.selT
@@ -90,14 +93,16 @@ func newRecorderPage(a *App) *recorderPage {
 		a.rec.AddMark(time.UnixMilli(when).Format("15:04:05"), when)
 		p.view.invalidate()
 	})
-	p.bExport = newButton("Export CSV", "", 126, p.export)
-	p.bDisk = newButton("Keep on disk", "", 138, func() {
+	p.bExport = newButton("Export CSV", "", p.export)
+	p.bDisk = newButton("Keep on disk", "", func() {
 		a.saveConfig(func(c *configT) { c.RecorderDisk = !c.RecorderDisk })
 		p.sync()
 	})
 	p.bDisk.toggle = true
+	p.bDisk.also = []string{"Disk saving on"}
 	p.bDisk.tip = "Keep recorded samples on disk"
-	p.bClear = newButton("Clear", "", 90, func() {
+	p.bExport.also = []string{"Exporting…"}
+	p.bClear = newButton("Clear", "", func() {
 		if !a.confirm("Clear recording", "Clear the recording and markers from memory?\n\nSaved recordings on disk are kept.") {
 			return
 		}
@@ -109,34 +114,29 @@ func newRecorderPage(a *App) *recorderPage {
 	labels := [4]string{"5 min", "15 min", "1 hour", "3 hours"}
 	for i := range p.bRange {
 		i := i
-		p.bRange[i] = newButton(labels[i], "", 72, func() {
+		p.bRange[i] = newButton(labels[i], "", func() {
 			p.rangeSecs = p.rangeChoices[i]
 			p.sync()
 		})
-		p.bRange[i].toggle = true
+		b := p.bRange[i]
+		b.toggle, b.grouped, b.first, b.last = true, true, i == 0, i == len(p.bRange)-1
+		b.width = rangeButton
 	}
 	return p
 }
 
+const rangeButton = 76 // the widest of the time range buttons
+
 func (p *recorderPage) build() decl.Widget {
-	record, export := p.bRec.widget(), p.bExport.widget()
-	// Keep the state-changing labels visible even when the other native
-	// buttons shrink to their icons. Their accessible names stay complete.
-	record.MinSize.Width, export.MinSize.Width = 108, 90
-	bar := []decl.Widget{record, p.bMark.widget(), export, p.bDisk.widget(), p.bClear.widget(), decl.HSpacer{}}
-	ranges := []decl.Widget{decl.Label{Text: "Time range", TextColor: T.Muted}}
+	p.bar = []*button{p.bRec, p.bMark, p.bExport, p.bDisk, p.bClear}
+	bar := append(buttonWidgets(p.bar), decl.HSpacer{})
+	ranges := []decl.Widget{decl.Label{Text: "Time range", TextColor: T.Muted}, decl.HSpacer{Size: 8}}
 	for _, b := range p.bRange {
 		ranges = append(ranges, b.widget())
 	}
 	ranges = append(ranges, decl.HSpacer{})
-	commandRow := func(children []decl.Widget) decl.Composite {
-		return decl.Composite{
-			Background: decl.SolidColorBrush{Color: T.Bg},
-			Layout:     decl.HBox{MarginsZero: true, Spacing: 6},
-			MinSize:    decl.Size{Height: 34}, MaxSize: decl.Size{Height: 34},
-			Children: children,
-		}
-	}
+	rangeRow := commandRow(ranges)
+	rangeRow.Layout = decl.HBox{MarginsZero: true, Spacing: 2}
 	return decl.Composite{
 		AssignTo:      &p.root,
 		StretchFactor: 1,
@@ -149,18 +149,29 @@ func (p *recorderPage) build() decl.Widget {
 				Background:    decl.SolidColorBrush{Color: T.Bg},
 				Layout:        decl.VBox{Margins: padBody, Spacing: 10},
 				Children: []decl.Widget{
-					commandRow(bar), commandRow(ranges),
+					commandRow(bar), rangeRow,
 					p.view.declare(0, 0, 0, 0, bodyStretch),
 				},
 			},
-			p.app.foots[pgRecorder].declare(0, 32, 0, 32, 0),
+			p.app.foots[pgRecorder].declare(0, footHeight, 0, footHeight, 0),
 		},
 	}
 }
 
 func (p *recorderPage) init() {
 	p.app.registerRoot(pgRecorder, p.root)
+	p.fitToolbar(p.app.bodyWidth())
 	p.sync()
+}
+
+func (p *recorderPage) fitToolbar(width int) {
+	if width > 0 {
+		setForm(p.bar, formFor(p.bar, width), width)
+		for _, b := range p.bRange { // beside their label in the smallest window
+			b.width = clampI((width-92)/len(p.bRange), 60, rangeButton)
+		}
+		setForm(p.bRange[:], formFull, width)
+	}
 }
 
 // Persistence and retention belong to the application session, even if the
@@ -227,6 +238,7 @@ func (p *recorderPage) pageKey(key walk.Key, mods walk.Modifiers) bool {
 
 func (p *recorderPage) sync() {
 	on := p.app.rec.Enabled()
+	p.bRec.accent = !on
 	p.bRec.set(true, on)
 	if on {
 		p.bRec.setText("Recording")
@@ -314,9 +326,10 @@ func (p *recorderPage) curves(from, to int64) []series {
 		p.plotVer = hashWords(uint64(from), uint64(to), uint64(n), uint64(span.first), uint64(span.last), p.plotVer+1) | 1
 	}
 	return []series{
+		// the filled curve first: it would cover the others
+		{vals: p.cpuVals, times: p.times, color: T.CPU, fill: true, ver: hashWords(p.plotVer, 3)},
 		{vals: p.memVals, times: p.times, color: T.Mem, ver: hashWords(p.plotVer, 1)},
 		{vals: p.gpuVal, times: p.times, color: T.GPU, ver: hashWords(p.plotVer, 2)},
-		{vals: p.cpuVals, times: p.times, color: T.CPU, fill: true, ver: hashWords(p.plotVer, 3)},
 	}
 }
 
@@ -433,11 +446,11 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	case hasSamples:
 		state, ink = "Paused", T.Warn
 	}
-	badge := rect{12, 6, 148, 30}
+	badge := rect{0, 6, textWidth(cv, state, uiSemibold(10)) + 28 + 16, 30}
 	fillRound(cv, badge, rFull, T.Card)
-	strokeRound(cv, badge, rFull, T.Edge)
-	fillRound(cv, rect{24, 17, 8, 8}, 4, ink)
-	drawText(cv, state, uiSemibold(10), ink, rect{40, 6, 112, 30}, taLeft)
+	cardEdge(cv, badge, rFull)
+	fillRound(cv, rect{12, 17, 8, 8}, 4, ink)
+	drawText(cv, state, uiSemibold(10), ink, rect{28, 6, badge.W - 34, 30}, taLeft)
 	switch state {
 	case "Paused":
 		state = "Recording paused"
@@ -446,32 +459,12 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	}
 	p.view.addText(badge, state)
 
-	legendX, legendY := w-182, 6
 	plotY := 56
-	if legendX < badge.X+badge.W+12 {
-		legendX, legendY = 16, 34
-		plotY += 28
-	}
-	span := humanDur(time.Duration(to-from)*time.Millisecond) + " shown"
-	if available := legendX - 176; available >= 110 {
-		if available >= 210 && hasSamples && len(p.times) > 1 {
-			span += fmt.Sprintf(" · avg %.1f s", float64(p.times[len(p.times)-1]-p.times[0])/1000/float64(len(p.times)-1))
-		}
-		r := rect{172, 6, available, 30}
-		drawText(cv, span, uiFont(9), T.Muted, r, taLeft)
-		p.view.addText(r, span)
-	}
-	for _, l := range []struct {
-		name  string
-		color walk.Color
-		width int
-	}{{"CPU", T.CPU, 50}, {"Memory", T.Mem, 74}, {"GPU", T.GPU, 48}} {
-		fillRound(cv, rect{legendX, legendY + 13, 12, 4}, 2, l.color)
-		drawText(cv, l.name, uiFont(9), T.Muted, rect{legendX + 17, legendY, l.width - 17, 30}, taLeft)
-		legendX += l.width
+	if hasSamples {
+		plotY += p.paintLegend(cv, w, badge.X+badge.W+12, from, to)
 	}
 	if err := rec.DiskErr(); rec.Persist() && err != nil {
-		r := rect{12, plotY - 14, w - 24, 26}
+		r := rect{0, plotY - 14, w, 26}
 		fillRound(cv, r, rSm, T.WarnTint)
 		warning := "Disk warning · Some samples are only in memory. " + err.Error()
 		drawText(cv, warning, uiFont(9), T.Warn, rect{r.X + 10, r.Y, r.W - 20, r.H}, taLeft)
@@ -482,24 +475,24 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	// On a short window reserve room for the selected sample and its return
 	// button. The normal height leaves room for the two full detail panels.
 	plotH := min(max(120, min(h/2-40, h-318)), max(30, h-plotY-148))
-	pr := rect{24, plotY, w - 48, plotH}
+	pr := rect{12, plotY, w - 24, plotH}
 	card := rect{pr.X - 12, pr.Y - 12, pr.W + 24, pr.H + 50}
 	p.plot = rect{}
 	if !hasSamples {
-		card.H = max(54, min(200, h-card.Y-12))
+		card.H = max(54, h-card.Y-8)
 		fillRound(cv, card, rLg, T.Card)
-		strokeRound(cv, card, rLg, T.Edge)
-		message := "Start recording to collect samples."
+		cardEdge(cv, card, rLg)
+		note := emptyNote{"\uE7C8", "Nothing recorded yet", "Start recording, then select any moment to see how busy this PC was and which processes were behind it."}
 		if on {
-			message = "Waiting for the first sample…"
+			note = emptyNote{"\uE7C8", "Waiting for the first sample…", "The timeline appears in a moment."}
 		}
-		drawText(cv, message, uiFont(11), T.Text, card.inset(8), taCenter)
-		p.view.addText(card.inset(8), message)
+		drawEmpty(cv.HDC(), cv.DPI(), card.wr(), note, T.Card)
+		p.view.addText(card.inset(8), note.title+". "+note.hint)
 		return
 	}
 	p.plot = pr
 	fillRound(cv, card, rLg, T.Card)
-	strokeRound(cv, card, rLg, T.Edge)
+	cardEdge(cv, card, rLg)
 
 	// While scrubbing or after a paused tick the curves come from the graph
 	// cache; only the markers, cursor and details below are drawn anew.
@@ -566,15 +559,15 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	}
 	dy := card.Y + card.H + 12
 	dh := h - dy - 8
-	if dh < 164 || w < 610 {
-		p.paintCompactDetail(cv, s, rect{12, dy, w - 24, dh})
+	if dh < 164 || w < 586 {
+		p.paintCompactDetail(cv, s, rect{0, dy, w, dh})
 		return
 	}
-	left := rect{12, dy, min(330, (w-36)*45/100), dh}
+	left := rect{0, dy, min(330, (w-12)*45/100), dh}
 	rightX := left.X + left.W + 12
-	right := rect{rightX, dy, w - rightX - 12, dh}
+	right := rect{rightX, dy, w - rightX, dh}
 	fillRound(cv, left, rLg, T.Card)
-	strokeRound(cv, left, rLg, T.Edge)
+	cardEdge(cv, left, rLg)
 	p.paintMoment(cv, s, rect{left.X + 16, left.Y + 8, left.W - 32, 28})
 	y := left.Y + 44
 	step := 28
@@ -590,9 +583,7 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 			return
 		}
 		drawText(cv, label, uiFont(10), T.Muted, rect{left.X + 16, y, 120, 22}, taLeft)
-		bar := rect{left.X + 110, y + 7, left.W - 110 - 80, 8}
-		fillRound(cv, bar, rFull, T.Tint)
-		fillRound(cv, rect{bar.X, bar.Y, int(float64(bar.W) * v / 100), bar.H}, rFull, c)
+		progress(cv, rect{left.X + 110, y + 9, left.W - 110 - 80, 4}, v/100, c, T.Card)
 		drawText(cv, fmt.Sprintf("%.0f%s", v, unit), uiSemibold(10), T.Text, rect{left.X + left.W - 70, y, 54, 22}, taRight)
 		p.view.addText(rect{left.X + 16, y, left.W - 32, 22}, fmt.Sprintf("%s %.0f%s", label, v, unit))
 		y += step
@@ -608,9 +599,43 @@ func (p *recorderPage) paint(cv *walk.Canvas, w, h int) {
 	p.paintProcesses(cv, s.Top, right)
 }
 
+// paintLegend draws the shown span and the colour key right of x, or the key
+// on a line of its own; it returns the extra height that takes.
+func (p *recorderPage) paintLegend(cv *walk.Canvas, w, x int, from, to int64) (extra int) {
+	keys := []struct {
+		name  string
+		color walk.Color
+	}{{"CPU", T.CPU}, {"Memory", T.Mem}, {"GPU", T.GPU}}
+	font := uiFont(9)
+	const swatch, gap = 17, 14
+	keyW := -gap
+	for _, k := range keys {
+		keyW += swatch + textWidth(cv, k.name, font) + gap
+	}
+	keyX, keyY := w-keyW, 6
+	if keyX < x {
+		keyX, keyY, extra = 0, 34, 28
+	} else if room := keyX - x - gap; room >= 110 {
+		span := humanDur(time.Duration(to-from)*time.Millisecond) + " shown"
+		if room >= 210 && len(p.times) > 1 {
+			span += fmt.Sprintf(" · avg %.1f s", float64(p.times[len(p.times)-1]-p.times[0])/1000/float64(len(p.times)-1))
+		}
+		r := rect{x, 6, room, 30}
+		drawText(cv, span, font, T.Muted, r, taLeft)
+		p.view.addText(r, span)
+	}
+	for _, k := range keys {
+		label := textWidth(cv, k.name, font)
+		fillRound(cv, rect{keyX, keyY + 13, 12, 4}, 2, k.color)
+		drawText(cv, k.name, font, T.Muted, rect{keyX + swatch, keyY, label + 2, 30}, taLeft)
+		keyX += swatch + label + gap
+	}
+	return extra
+}
+
 func (p *recorderPage) paintProcesses(cv *walk.Canvas, procs []metrics.RecProc, right rect) {
 	fillRound(cv, right, rLg, T.Card)
-	strokeRound(cv, right, rLg, T.Edge)
+	cardEdge(cv, right, rLg)
 	title := rect{right.X + 16, right.Y + 8, right.W - 32, 24}
 	drawText(cv, "Busiest processes", uiSemibold(11), T.Text, title, taLeft)
 	p.view.addText(title, "Busiest processes at this sample")
@@ -670,14 +695,20 @@ func (p *recorderPage) paintMoment(cv *walk.Canvas, s metrics.RecSample, row rec
 			label = "Go to latest"
 		}
 		r := rect{row.X + row.W - 90, row.Y, 90, row.H}
-		bg := T.Card
-		if p.view.hover == "live" || p.view.down == "live" {
-			bg = T.CardHi
+		bg, ink := T.Tint, T.OnTint
+		if highContrast {
+			bg, ink = T.Bg, T.Text
 		}
-		fillRound(cv, r, rSm, bg)
-		strokeRound(cv, r, rSm, T.Stroke)
-		drawText(cv, label, uiFont(9), T.Text, r, taCenter)
+		if p.view.hover == "live" || p.view.down == "live" {
+			bg = over(bg, ink, stateHover)
+		}
+		fillRound(cv, r, rFull, bg)
+		if highContrast {
+			strokeRound(cv, r, rFull, T.Stroke)
+		}
+		drawText(cv, label, uiSemibold(9), ink, r, taCenter)
 		p.view.addItem(r, "live", label, ctlButton, false)
+		p.view.ringRadius(rFull)
 		row.W -= r.W + 8
 	}
 	drawText(cv, title, uiSemibold(11), T.Text, row, taLeft)

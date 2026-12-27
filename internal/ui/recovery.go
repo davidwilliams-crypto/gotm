@@ -16,7 +16,7 @@ import (
 )
 
 // Use the system dialog even if toolkit resources failed to initialize.
-func recoveryMessage(owner walk.Form, title, message string, style walk.MsgBoxStyle) int {
+func recoveryBox(owner walk.Form, title, message string, style walk.MsgBoxStyle) int {
 	var hwnd win.HWND
 	if owner != nil {
 		hwnd = win.HWND(owner.Handle())
@@ -67,47 +67,68 @@ func newTask(owner *walk.MainWindow) {
 	var admin *walk.CheckBox
 	var ok, cancel *walk.PushButton
 	elevated := metrics.IsElevated()
-	err := decl.Dialog{AssignTo: &dlg, Title: "Run new task", DefaultButton: &ok, CancelButton: &cancel,
-		MinSize: decl.Size{Width: 500}, Layout: decl.VBox{}, Children: []decl.Widget{
+	run := func() {
+		if err := launchTask(owner, edit.Text(), !elevated && admin.Checked()); err != nil {
+			message(dlg, "Run new task", sentence(err.Error()), walk.MsgBoxIconWarning)
+			return
+		}
+		dlg.Accept()
+	}
+	browse := func() {
+		d := new(walk.FileDialog)
+		if accepted, err := d.ShowOpen(dlg); err != nil {
+			message(dlg, "Browse", sentence(err.Error()), walk.MsgBoxIconWarning)
+		} else if accepted {
+			_ = edit.SetText(windows.ComposeCommandLine([]string{d.FilePath}))
+		}
+	}
+	name := "Program and optional arguments"
+	d := decl.Dialog{AssignTo: &dlg, Title: "Run new task", DefaultButton: &ok, CancelButton: &cancel, MinSize: decl.Size{Width: 500}, Layout: decl.VBox{}}
+	if dialogIcon == nil {
+		// The recovery window: nothing but the system's own controls.
+		d.Children = []decl.Widget{
 			decl.Label{Text: "Enter a program and optional arguments. Quote paths containing spaces."},
-			decl.LineEdit{AssignTo: &edit},
+			decl.LineEdit{AssignTo: &edit, Accessibility: decl.Accessibility{Name: name}},
 			decl.CheckBox{AssignTo: &admin, Text: "Run as administrator", Checked: elevated, Enabled: !elevated},
 			decl.Composite{Layout: decl.HBox{MarginsZero: true}, Children: []decl.Widget{
-				decl.PushButton{Text: "Browse…", OnClicked: func() {
-					d := new(walk.FileDialog)
-					if accepted, err := d.ShowOpen(dlg); err != nil {
-						recoveryMessage(dlg, "Browse", err.Error(), walk.MsgBoxIconWarning)
-					} else if accepted {
-						_ = edit.SetText(windows.ComposeCommandLine([]string{d.FilePath}))
-					}
-				}},
-				decl.HSpacer{},
-				decl.PushButton{AssignTo: &ok, Text: "Run", OnClicked: func() {
-					if err := launchTask(owner, edit.Text(), !elevated && admin.Checked()); err != nil {
-						recoveryMessage(dlg, "Run new task", err.Error(), walk.MsgBoxIconWarning)
-						return
-					}
-					dlg.Accept()
-				}},
+				decl.PushButton{Text: "Browse…", OnClicked: browse}, decl.HSpacer{},
+				decl.PushButton{AssignTo: &ok, Text: "Run", OnClicked: run},
 				decl.PushButton{AssignTo: &cancel, Text: "Cancel", OnClicked: func() { dlg.Cancel() }},
 			}},
-		}}.Create(owner)
-	if err != nil {
-		recoveryMessage(owner, "Run new task", err.Error(), walk.MsgBoxIconWarning)
+		}
+	} else {
+		d.FixedSize = true
+		d = newDialog(d)
+		d.Children = []decl.Widget{
+			dialogText("Enter a program, folder or web address. Quote paths that contain spaces.", 460, T.Muted),
+			fieldBox(40, decl.LineEdit{AssignTo: &edit, Accessibility: decl.Accessibility{Name: name},
+				Background: decl.SolidColorBrush{Color: T.High}, TextColor: T.Text}),
+			decl.CheckBox{AssignTo: &admin, Text: "Run as administrator", Checked: elevated, Enabled: !elevated, Alignment: decl.AlignHNearVCenter, MinSize: decl.Size{Height: 28}},
+			dialogButtons(dialogButton(nil, "&Browse…", buttonPlain, browse), decl.HSpacer{},
+				dialogButton(&cancel, "Cancel", buttonPlain, func() { dlg.Cancel() }), dialogButton(&ok, "Run", buttonPrimary, run)),
+		}
+	}
+	if err := d.Create(owner); err != nil {
+		message(owner, "Run new task", sentence(err.Error()), walk.MsgBoxIconWarning)
 		return
+	}
+	if dialogIcon != nil {
+		plainEdit(edit, "For example: notepad.exe")
+		styleDialog(dlg)
+		dlg.Starting().Attach(func() { _ = edit.SetFocus() })
 	}
 	dlg.Run()
 }
 
 func restartDesktop(owner *walk.MainWindow) {
-	if recoveryMessage(owner, "Restart Explorer", "Restart the Windows desktop and taskbar? Explorer windows will close and file operations may be interrupted. If the shell is missing, GOTM will start it.", walk.MsgBoxYesNo|walk.MsgBoxIconWarning|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
+	if message(owner, "Restart Explorer", "Restart the Windows desktop and taskbar? Explorer windows will close and file operations may be interrupted. If the shell is missing, gotm will start it.", walk.MsgBoxYesNo|walk.MsgBoxIconWarning|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
 		return
 	}
 	go func() {
 		if err := metrics.RestartExplorer(); err != nil {
 			walk.App().Synchronize(func() {
 				if !owner.IsDisposed() {
-					recoveryMessage(owner, "Restart Explorer", err.Error(), walk.MsgBoxIconWarning)
+					message(owner, "Restart Explorer", sentence(err.Error()), walk.MsgBoxIconWarning)
 				}
 			})
 		}
@@ -142,7 +163,7 @@ func createRecovery() (*walk.MainWindow, *walk.ListBox, error) {
 	refresh := func() {
 		next, err := metrics.RecoveryTasks()
 		if err != nil {
-			recoveryMessage(mw, "Refresh", err.Error(), walk.MsgBoxIconWarning)
+			message(mw, "Refresh", sentence(err.Error()), walk.MsgBoxIconWarning)
 			return
 		}
 		lines := make([]string, len(next))
@@ -150,7 +171,7 @@ func createRecovery() (*walk.MainWindow, *walk.ListBox, error) {
 			lines[i] = fmt.Sprintf("%s    PID %d", t.Name, t.PID)
 		}
 		if err := list.SetModel(lines); err != nil {
-			recoveryMessage(mw, "Refresh", err.Error(), walk.MsgBoxIconWarning)
+			message(mw, "Refresh", sentence(err.Error()), walk.MsgBoxIconWarning)
 			return
 		}
 		tasks = next
@@ -162,15 +183,15 @@ func createRecovery() (*walk.MainWindow, *walk.ListBox, error) {
 			return
 		}
 		task := tasks[i]
-		if recoveryMessage(mw, "End task", fmt.Sprintf("End %s? Unsaved data will be lost.", task), walk.MsgBoxYesNo|walk.MsgBoxIconWarning|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
+		if message(mw, "End task", fmt.Sprintf("End %s? Unsaved data will be lost.", task), walk.MsgBoxYesNo|walk.MsgBoxIconWarning|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
 			return
 		}
 		if err := metrics.KillProcess(task); err != nil {
-			recoveryMessage(mw, "End task", err.Error(), walk.MsgBoxIconWarning)
+			message(mw, "End task", sentence(err.Error()), walk.MsgBoxIconWarning)
 		}
 		refresh()
 	}
-	err := decl.MainWindow{AssignTo: &mw, Title: "GOTM recovery", Size: decl.Size{Width: 620, Height: 520}, Layout: decl.VBox{}, Children: []decl.Widget{
+	err := decl.MainWindow{AssignTo: &mw, Title: "gotm recovery", Size: decl.Size{Width: 620, Height: 520}, Layout: decl.VBox{}, Children: []decl.Widget{
 		decl.Label{Text: "Independent recovery window · Refresh to update the process list."},
 		decl.Composite{Layout: decl.HBox{MarginsZero: true}, Children: []decl.Widget{
 			decl.PushButton{Text: "Run &new task", OnClicked: func() { newTask(mw) }},
@@ -214,6 +235,18 @@ func targetChoices(s *metrics.Snapshot, targets []metrics.Target) ([]metrics.Tar
 	return choices, lines
 }
 
+// shortenPath leaves out folders after the drive of the path that ends a line
+// until the line fits the given width.
+func shortenPath(line string, room int) string {
+	at := strings.LastIndex(line, "·   ") + len("·   ")
+	parts := strings.Split(line[max(at, 0):], `\`)
+	short, dpi := line, screenDPI()
+	for drop := 1; drop <= len(parts)-2 && labelWidth(short, uiFont(10), dpi) > room; drop++ {
+		short = line[:at] + parts[0] + `\…\` + strings.Join(parts[1+drop:], `\`)
+	}
+	return short
+}
+
 func (t *procsTab) selectTargets(title string, targets []metrics.Target) []metrics.Target {
 	s := t.snapshot()
 	if s == nil {
@@ -237,9 +270,35 @@ func (t *procsTab) selectTargets(title string, targets []metrics.Target) []metri
 	var cancel *walk.PushButton
 	var picked []metrics.Target
 	var detail *walk.TextEdit
-	err := decl.Dialog{AssignTo: &dlg, Title: title, CancelButton: &cancel, Size: decl.Size{Width: 830, Height: 360}, Layout: decl.VBox{}, Children: []decl.Widget{
-		decl.Label{Text: prompt},
-		decl.ListBox{AssignTo: &list, Accessibility: decl.Accessibility{Name: "Choose process instances"}, Model: lines, MultiSelection: true, StretchFactor: 1, OnSelectedIndexesChanged: func() {
+	pick := func() {
+		idx := list.SelectedIndexes()
+		if len(idx) == 0 {
+			return
+		}
+		if tree && idx[0] != 0 {
+			message(dlg, title, "Select the root process as well as the children you want to end.", walk.MsgBoxIconWarning)
+			return
+		}
+		if (tree || title == "End task") && message(dlg, title, fmt.Sprintf("End the selection (%d)? Unsaved data will be lost.", len(idx)), walk.MsgBoxYesNo|walk.MsgBoxIconWarning|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
+			return
+		}
+		for _, i := range idx {
+			picked = append(picked, choices[i])
+		}
+		dlg.Accept()
+	}
+	kind, action := buttonPrimary, title
+	if tree || title == "End task" {
+		kind, action = buttonDanger, "End selected"
+	}
+	shown := make([]string, len(lines)) // the box below has the full path
+	for i, line := range lines {
+		shown[i] = shortenPath(line, 640)
+	}
+	d := newDialog(decl.Dialog{AssignTo: &dlg, Title: title, CancelButton: &cancel, MinSize: decl.Size{Width: 740, Height: 460}})
+	d.Children = []decl.Widget{
+		decl.Label{Text: prompt, TextColor: T.Muted},
+		scrollBox(0, decl.ListBox{AssignTo: &list, Accessibility: decl.Accessibility{Name: "Choose process instances"}, Model: shown, MultiSelection: true, StretchFactor: 1, OnSelectedIndexesChanged: func() {
 			if detail == nil {
 				return
 			}
@@ -248,34 +307,18 @@ func (t *procsTab) selectTargets(title string, targets []metrics.Target) []metri
 				selected = append(selected, lines[i])
 			}
 			_ = detail.SetText(strings.Join(selected, "\r\n"))
-		}},
-		decl.TextEdit{AssignTo: &detail, ReadOnly: true, VScroll: true, MinSize: decl.Size{Height: 70}, Accessibility: decl.Accessibility{Name: "Selected targets including full paths"}},
-		decl.Composite{Layout: decl.HBox{MarginsZero: true}, Children: []decl.Widget{
-			decl.HSpacer{}, decl.PushButton{Text: title + " selected", OnClicked: func() {
-				idx := list.SelectedIndexes()
-				if len(idx) == 0 {
-					return
-				}
-				if tree && idx[0] != 0 {
-					recoveryMessage(dlg, title, "Select the root process as well as the children you want to end.", walk.MsgBoxIconWarning)
-					return
-				}
-				if (tree || title == "End task") && recoveryMessage(dlg, title, fmt.Sprintf("End the selection (%d)? Unsaved data will be lost.", len(idx)), walk.MsgBoxYesNo|walk.MsgBoxIconWarning|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
-					return
-				}
-				for _, i := range idx {
-					picked = append(picked, choices[i])
-				}
-				dlg.Accept()
-			}},
-			decl.PushButton{AssignTo: &cancel, Text: "Cancel", OnClicked: func() { dlg.Cancel() }},
-		}},
-	}}.Create(t.app.mw)
+		}}),
+		scrollBox(92, decl.TextEdit{AssignTo: &detail, ReadOnly: true, VScroll: true, Background: decl.SolidColorBrush{Color: T.High}, TextColor: T.Text, Accessibility: decl.Accessibility{Name: "Selected targets including full paths"}}),
+		dialogButtons(decl.HSpacer{}, dialogButton(&cancel, "Cancel", buttonPlain, func() { dlg.Cancel() }), dialogButton(nil, action, kind, pick)),
+	}
+	err := d.Create(t.app.mw)
 	if err != nil {
 		t.app.errBox(title, err)
 		return nil
 	}
+	styleDialog(dlg)
 	list.SetSelectedIndexes(nil)
+	dlg.Starting().Attach(func() { _ = list.SetFocus() })
 	dlg.Run()
 	return picked
 }

@@ -32,16 +32,16 @@ func newServicesTab(a *App) *servicesTab {
 	g.onFilter = t.apply
 	g.onSelect = t.updateButtons
 
-	t.bStart = newButton("Start", "", 94, func() { t.control("start") })
-	t.bStop = newButton("Stop", "", 90, func() { t.control("stop") })
-	t.bRestart = newButton("Restart", "", 108, func() { t.control("restart") })
-	t.bRefr = newButton("Refresh", "", 110, t.reload)
-	t.bRunning = newButton("Running only", "", 130, func() { t.bRunning.set(true, !t.bRunning.active); t.apply() })
+	t.bStart = newButton("Start", "", func() { t.control("start") })
+	t.bStop = newButton("Stop", "", func() { t.control("stop") })
+	t.bRestart = newButton("Restart", "", func() { t.control("restart") })
+	t.bRefr = newButton("Refresh", "", t.reload)
+	t.bRunning = newButton("Running only", "\uE71C", func() { t.bRunning.set(true, !t.bRunning.active); t.apply() })
 	t.bRunning.toggle = true
 	t.bStart.tip = "Requires a stopped service with an enabled start type."
 	t.bStop.tip = "Requires a running service that accepts Stop."
 	t.bRestart.tip = "Requires support for Stop and an enabled start type."
-	g.left = []decl.Widget{t.bStart.widget(), t.bStop.widget(), t.bRestart.widget(), t.bRefr.widget(), t.bRunning.widget()}
+	g.left = []*button{t.bStart, t.bStop, t.bRestart, t.bRefr, t.bRunning}
 
 	g.model.keyCol = 0
 	g.model.tint = func(row, col int, text string) (walk.Color, bool) {

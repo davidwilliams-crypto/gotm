@@ -6,6 +6,7 @@ import (
 	"container/list"
 	"image"
 	"image/color"
+	"image/draw"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -90,13 +91,13 @@ func newProcIconCache(capacity int) *procIconCache {
 // application icon in slot 0.
 func (c *procIconCache) imageList() win.HIMAGELIST {
 	if c.himl == 0 {
-		cx := win.GetSystemMetrics(win.SM_CXSMICON)
-		cy := win.GetSystemMetrics(win.SM_CYSMICON)
-		c.himl = win.ImageList_Create(cx, cy, win.ILC_COLOR32|win.ILC_MASK, 32, 32)
+		cx, cy := win.GetSystemMetrics(win.SM_CXSMICON), win.GetSystemMetrics(win.SM_CYSMICON)
+		cw, ch := iconCell()
+		c.himl = win.ImageList_Create(cw, ch, win.ILC_COLOR32|win.ILC_MASK, 32, 32)
 		// Slot 0 is gotm's own placeholder, drawn for exactly this size in
 		// the muted ink. Windows' stock application icon (a 1990s window)
 		// is only the fallback if the bitmap cannot be made.
-		if hbm := genericAppBitmap(int(cx), int(cy)); hbm != 0 {
+		if hbm := genericCell(); hbm != 0 {
 			added := win.ImageList_Add(c.himl, hbm, 0)
 			win.DeleteObject(win.HGDIOBJ(hbm)) // the image list keeps its own copy
 			if added == 0 {
@@ -107,13 +108,14 @@ func (c *procIconCache) imageList() win.HIMAGELIST {
 		if generic == 0 {
 			generic = win.LoadIcon(0, win.MAKEINTRESOURCE(win.IDI_APPLICATION))
 		}
-		win.ImageList_ReplaceIcon(c.himl, -1, generic)
+		c.put(-1, generic)
 	}
 	return c.himl
 }
 
 var (
 	procImageListReplace     = windows.NewLazySystemDLL("comctl32.dll").NewProc("ImageList_Replace")
+	procDrawIconEx           = windows.NewLazySystemDLL("user32.dll").NewProc("DrawIconEx")
 	procImageListGetIconSize = windows.NewLazySystemDLL("comctl32.dll").NewProc("ImageList_GetIconSize")
 )
 
@@ -123,11 +125,7 @@ func (c *procIconCache) retheme() {
 	if c.himl == 0 {
 		return
 	}
-	var cx, cy int32
-	if r, _, _ := procImageListGetIconSize.Call(uintptr(c.himl), uintptr(unsafe.Pointer(&cx)), uintptr(unsafe.Pointer(&cy))); r == 0 {
-		return
-	}
-	if hbm := genericAppBitmap(int(cx), int(cy)); hbm != 0 {
+	if hbm := genericCell(); hbm != 0 {
 		procImageListReplace.Call(uintptr(c.himl), 0, uintptr(hbm), 0)
 		win.DeleteObject(win.HGDIOBJ(hbm))
 	}
@@ -140,6 +138,100 @@ func genericAppBitmap(w, h int) win.HBITMAP {
 		return 0
 	}
 	return rgbaBitmap(art.GenericApp(w, nrgba(T.Muted)))
+}
+
+// iconCell is the size of one image-list cell in device pixels. A list view
+// takes its row height from this list and draws the whole cell, so a cell is
+// as tall as a row, with the icon centred in it and a little room to its right.
+func iconCell() (w, h int32) {
+	icon := win.GetSystemMetrics(win.SM_CXSMICON)
+	return icon + icon*5/16, max(icon, icon*rowHeight/16)
+}
+
+// inCell centres a small image vertically in a w by h cell, at its left.
+func inCell(img *image.NRGBA, w, h int) *image.NRGBA {
+	out := image.NewNRGBA(image.Rect(0, 0, w, h))
+	top := (h - img.Bounds().Dy() + 2) / 2 // level with the text, which sits a pixel low
+	draw.Draw(out, image.Rect(0, top, img.Bounds().Dx(), top+img.Bounds().Dy()), img, img.Bounds().Min, draw.Src)
+	return out
+}
+
+func genericCell() win.HBITMAP {
+	size := int(win.GetSystemMetrics(win.SM_CXSMICON))
+	if size <= 0 {
+		return 0
+	}
+	w, h := iconCell()
+	return rgbaBitmap(inCell(art.GenericApp(size, nrgba(T.Muted)), int(w), int(h)))
+}
+
+// put stores icon in a slot (-1 appends one) and returns the slot, or -1.
+func (c *procIconCache) put(slot int32, icon win.HICON) int32 {
+	img := iconImage(icon, int(win.GetSystemMetrics(win.SM_CXSMICON)))
+	if img == nil {
+		return -1
+	}
+	w, h := iconCell()
+	hbm := rgbaBitmap(inCell(img, int(w), int(h)))
+	if hbm == 0 {
+		return -1
+	}
+	defer win.DeleteObject(win.HGDIOBJ(hbm)) // the image list keeps its own copy
+	if slot < 0 {
+		return win.ImageList_Add(c.himl, hbm, 0)
+	}
+	if r, _, _ := procImageListReplace.Call(uintptr(c.himl), uintptr(slot), uintptr(hbm), 0); r == 0 {
+		return -1
+	}
+	return slot
+}
+
+// iconImage renders an icon at size pixels. It is drawn once on black and once
+// on white: the difference is its transparency, which works for old masked
+// icons as well as for those with an alpha channel.
+func iconImage(icon win.HICON, size int) *image.NRGBA {
+	hdc := win.CreateCompatibleDC(0)
+	if hdc == 0 || size <= 0 {
+		return nil
+	}
+	defer win.DeleteDC(hdc)
+	render := func(ground uint32) []uint32 {
+		bi := win.BITMAPINFOHEADER{BiWidth: int32(size), BiHeight: -int32(size), BiPlanes: 1, BiBitCount: 32, BiCompression: win.BI_RGB}
+		bi.BiSize = uint32(unsafe.Sizeof(bi))
+		var bits unsafe.Pointer
+		hbm := win.CreateDIBSection(hdc, &bi, win.DIB_RGB_COLORS, &bits, 0, 0)
+		if hbm == 0 || bits == nil {
+			return nil
+		}
+		defer win.DeleteObject(win.HGDIOBJ(hbm))
+		old := win.SelectObject(hdc, win.HGDIOBJ(hbm))
+		defer win.SelectObject(hdc, old)
+		pix := unsafe.Slice((*uint32)(bits), size*size)
+		for i := range pix {
+			pix[i] = ground
+		}
+		const diNormal = 3
+		if r, _, _ := procDrawIconEx.Call(uintptr(hdc), 0, 0, uintptr(icon), uintptr(size), uintptr(size), 0, 0, diNormal); r == 0 {
+			return nil
+		}
+		win.GdiFlush()
+		return append([]uint32(nil), pix...)
+	}
+	black, white := render(0), render(0xffffff)
+	if black == nil || white == nil {
+		return nil
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for i, b := range black {
+		a := 255 - (int(white[i]>>8&255) - int(b>>8&255))
+		if a <= 0 {
+			continue
+		}
+		a = min(a, 255)
+		un := func(v uint32) byte { return byte(min(255, int(v&255)*255/a)) }
+		out.Pix[i*4], out.Pix[i*4+1], out.Pix[i*4+2], out.Pix[i*4+3] = un(b>>16), un(b>>8), un(b), byte(a)
+	}
+	return out
 }
 
 // attach shows the shared image list in a table's native list views. post
@@ -333,7 +425,7 @@ func rgbaBitmap(img *image.NRGBA) win.HBITMAP {
 func nrgba(c walk.Color) color.NRGBA { return color.NRGBA{c.R(), c.G(), c.B(), 0xff} }
 
 // styleChecks replaces a list view's stock check boxes (white squares on any
-// theme) with Meridian ones in the current palette. The list view owns the
+// theme) with Material ones in the current palette. The list view owns the
 // new image list; the one it had is destroyed here.
 func styleChecks(lv win.HWND) {
 	if win.SendMessage(lv, win.LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0)&win.LVS_EX_CHECKBOXES == 0 {
@@ -343,15 +435,16 @@ func styleChecks(lv win.HWND) {
 	if old := win.SendMessage(lv, 0x1002 /* LVM_GETIMAGELIST */, win.LVSIL_STATE, 0); old != 0 {
 		procImageListGetIconSize.Call(old, uintptr(unsafe.Pointer(&cx)), uintptr(unsafe.Pointer(&cy)))
 	}
-	if cx <= 0 || cx != cy {
+	if cx <= 0 {
 		return
 	}
+	cy = rowPixels(lv) // the boxes also give the rows their height
 	himl := win.ImageList_Create(cx, cy, win.ILC_COLOR32, 2, 0)
 	if himl == 0 {
 		return
 	}
 	for _, checked := range []bool{false, true} {
-		hbm := rgbaBitmap(art.Checkbox(int(cx), checked, nrgba(T.Stroke), nrgba(T.Accent), nrgba(T.OnAccent)))
+		hbm := rgbaBitmap(inCell(art.Checkbox(int(cx), checked, nrgba(T.Stroke), nrgba(T.Accent), nrgba(T.OnAccent)), int(cx), int(cy)))
 		added := int32(-1)
 		if hbm != 0 {
 			added = win.ImageList_Add(himl, hbm, 0)
@@ -395,15 +488,15 @@ func (c *procIconCache) flush() {
 func (c *procIconCache) store(p string, icon win.HICON) {
 	slot := int32(0)
 	if icon != 0 {
-		h := c.imageList()
+		c.imageList()
 		if n := len(c.free); n > 0 {
 			slot = c.free[n-1]
 			c.free = c.free[:n-1]
-			if win.ImageList_ReplaceIcon(h, slot, icon) < 0 {
+			if c.put(slot, icon) < 0 {
 				c.free = append(c.free, slot)
 				slot = 0
 			}
-		} else if slot = win.ImageList_ReplaceIcon(h, -1, icon); slot < 0 {
+		} else if slot = c.put(-1, icon); slot < 0 {
 			slot = 0
 		}
 		win.DestroyIcon(icon) // the image list keeps its own copy

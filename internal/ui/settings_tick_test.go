@@ -71,7 +71,7 @@ func TestTaskManagerSettingShowsCheckingUntilFirstResult(t *testing.T) {
 			t.Error("query result never applied")
 			return
 		}
-		if label, _ := tab.taskManagerText(); label != "Restore Windows Task Manager" || tab.taskManagerChecking() {
+		if label, note := tab.taskManagerText(); label != "Replace Task Manager" || !strings.HasPrefix(note, "On") || tab.taskManagerChecking() {
 			t.Errorf("after the answer the setting shows %q", label)
 		}
 		if action, _ := paint(); !action {
@@ -97,10 +97,10 @@ func TestTaskManagerSettingShowsCheckingUntilFirstResult(t *testing.T) {
 func pumpNativeUntilOK(ready func() bool) bool {
 	until := time.Now().Add(5 * time.Second)
 	for !ready() {
-		var msg win.MSG
-		if win.PeekMessage(&msg, 0, 0, 0, win.PM_REMOVE) {
-			win.TranslateMessage(&msg)
-			win.DispatchMessage(&msg)
+		msg := &pumpMsg
+		if win.PeekMessage(msg, 0, 0, 0, win.PM_REMOVE) {
+			win.TranslateMessage(msg)
+			win.DispatchMessage(msg)
 		} else {
 			time.Sleep(time.Millisecond)
 		}

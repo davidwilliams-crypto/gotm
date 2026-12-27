@@ -5,8 +5,7 @@
 // size, never scaled from another size: edges are anti-aliased from exact
 // distances, tiles are snapped to whole pixels, and small sizes get a simpler
 // drawing with heavier strokes instead of a blurred copy of the large one.
-// Colours are tokens of the Meridian design system, flat: no gradients, no
-// glows.
+// Colours are flat: no gradients, no glows.
 package art
 
 import (
@@ -15,7 +14,7 @@ import (
 	"math"
 )
 
-// Meridian tokens used by the artwork.
+// Colours used by the artwork.
 var (
 	accent     = rgb(0x2152e5) // accent (light theme): reads on dark and on light grounds
 	accentSoft = rgb(0x7da2ff) // accent (dark theme): the quiet area under the line
@@ -182,7 +181,7 @@ func GenericApp(size int, ink color.NRGBA) *image.NRGBA {
 	return c.image()
 }
 
-// Checkbox draws a Meridian check box for a table row at size x size pixels.
+// Checkbox draws a check box for a table row at size x size pixels.
 // Unchecked it is an outline in box (border-strong); checked it is filled
 // with fill (accent) and carries a check mark in mark (on-accent).
 func Checkbox(size int, checked bool, box, fill, mark color.NRGBA) *image.NRGBA {
@@ -202,8 +201,24 @@ func Checkbox(size int, checked bool, box, fill, mark color.NRGBA) *image.NRGBA 
 		return c.image()
 	}
 	c.paint(f(fill), 1, func(x, y float64) float64 { return edge(shape(x, y)) })
-	tick := polyline(scale([]pt{{0.27, 0.53}, {0.44, 0.69}, {0.74, 0.34}}, x0, y0, side))
-	w := math.Max(1.4, side*0.13)
-	c.paint(f(mark), 1, func(x, y float64) float64 { return edge(tick.dist(x, y) - w/2) })
+	c.paint(f(mark), 1, tick(x0, y0, side))
 	return c.image()
+}
+
+// tick is the check mark in a square box: how much of each pixel it covers.
+func tick(x0, y0, side float64) func(x, y float64) float64 {
+	line := polyline(scale([]pt{{0.27, 0.53}, {0.44, 0.69}, {0.74, 0.34}}, x0, y0, side))
+	w := math.Max(1.4, side*0.13)
+	return func(x, y float64) float64 { return edge(line.dist(x, y) - w/2) }
+}
+
+// TickMask is the coverage (0..255), row by row, of the check mark that
+// belongs in a box of size x size pixels.
+func TickMask(size int) []byte {
+	m := make([]byte, size*size)
+	at := tick(0, 0, float64(size))
+	for i := range m {
+		m[i] = byte(math.Round(255 * at(float64(i%size)+0.5, float64(i/size)+0.5)))
+	}
+	return m
 }

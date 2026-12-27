@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +40,7 @@ type diskPage struct {
 
 func newDiskPage(a *App) *diskPage {
 	g := newGridPage(a, pgDisk, []decl.TableViewColumn{
-		col("Name", 420), colR("Size", 110), col("Share", 190), colR("Files", 90), col("Type", 90),
+		col("Name", 300), colR("Size", 90), colR("Share", 176), colR("Files", 80), col("Type", 80),
 	}, 2)
 	p := &diskPage{gridPage: g}
 	g.filterPlaceholder = "Search this folder"
@@ -51,20 +52,31 @@ func newDiskPage(a *App) *diskPage {
 	p.strip = newCanvasView(p.paintStrip)
 	p.strip.keyboard, p.strip.keyName = true, "Drives. Left and Right choose a drive, Enter measures it."
 	p.strip.acc, p.strip.accName, p.strip.accCtl = true, "Drives", ctlList
-	p.bScan = newButton("Scan", "", 86, func() { p.startScan(p.root, false) })
-	p.bUp = newButton("Up", "", 72, p.up)
-	p.bStop = newButton("Stop", "", 80, func() {
+	p.bScan = newButton("Scan", "", func() { p.startScan(p.root, false) })
+	p.bUp = newButton("Up", "", p.up)
+	p.bStop = newButton("Stop", "", func() {
 		if p.cancel != nil {
 			p.cancel()
 		}
 	})
-	p.bBrowse = newButton("Browse…", "", 110, p.browse)
-	p.bFiles = newButton("Largest files", "", 130, func() { p.files = !p.files; p.bFiles.set(true, p.files); p.render() })
+	p.bBrowse = newButton("Browse…", "", p.browse)
+	p.bFiles = newButton("Largest files", "", func() { p.files = !p.files; p.bFiles.set(true, p.files); p.render() })
 	p.bFiles.toggle = true
-	p.bOpen = newButton("Open folder", "", 124, p.openExplorer)
+	p.bOpen = newButton("Open folder", "", p.openExplorer)
 	p.bOpen.tip = "Show the selection or scanned folder in Explorer"
-	g.left = []decl.Widget{p.bScan.widget(), p.bUp.widget(), p.bBrowse.widget(), p.bStop.widget(),
-		p.bFiles.widget(), p.bOpen.widget()}
+	g.left = []*button{p.bScan, p.bUp, p.bBrowse, p.bStop,
+		p.bFiles, p.bOpen}
+	g.empty = func() emptyNote {
+		switch {
+		case p.cancel != nil:
+			return emptyNote{"\uE895", "Measuring " + p.root, "Large drives can take a few minutes. Stop keeps what has been measured so far."}
+		case p.res != nil && p.res.Err != nil:
+			return emptyNote{"\uE7BA", "gotm cannot read " + p.root, "Choose another folder, or run gotm as administrator."}
+		case p.res != nil:
+			return emptyNote{"\uE8B7", "This folder is empty", "Go up a level, or choose another folder."}
+		}
+		return emptyNote{"\uEDA2", "See what fills a drive", "Pick a drive above, or use Browse… for a single folder."}
+	}
 	g.top = []decl.Widget{p.strip.declare(0, 96, 0, 96, 0)}
 
 	p.strip.onClick = func(id string, _ walk.MouseButton) {
@@ -80,6 +92,14 @@ func newDiskPage(a *App) *diskPage {
 func (p *diskPage) build() decl.Widget { return p.gridPage.build() }
 func (p *diskPage) init() {
 	p.gridPage.init()
+	const share = 2 // "48.7%"
+	meterOf[p.tv.Handle()] = cellMeter{share, func(row int) float64 {
+		if row < 0 || row >= len(p.model.rows) {
+			return 0
+		}
+		v, _ := strconv.ParseFloat(strings.TrimSuffix(cell(p.model.rows[row], share), "%"), 64)
+		return v / 100
+	}}
 	p.updateButtons()
 }
 
@@ -120,8 +140,8 @@ func (p *diskPage) paintStrip(cv *walk.Canvas, w, h int) {
 	// (they stay reachable through Browse…).
 	n := len(p.drives)
 	cw := 232
-	if n > 0 && n*(cw+12) > w {
-		cw = max(150, (w-(n-1)*12)/n)
+	if n > 0 { // the cards share the width, up to a comfortable size
+		cw = clampI((w-(n-1)*12)/n, 150, 330)
 	}
 	fit := max(1, (w+12)/(cw+12))
 	if n > fit {
@@ -139,21 +159,32 @@ func (p *diskPage) paintStrip(cv *walk.Canvas, w, h int) {
 		r := rect{x, 4, cw, h - 8}
 		x += cw + 12
 		cur := strings.EqualFold(filepath.VolumeName(p.root)+`\`, d.Letter+`\`)
-		fill := T.Card
+		fill, ink, muted := T.Card, T.Text, T.Muted
 		if cur {
-			fill = T.Tint
-		} else if p.strip.hover == fmt.Sprintf("drv:%d", i) {
-			fill = T.CardHi
+			fill, ink, muted = T.Hero, T.OnHero, T.OnHero
 		}
-		fillRound(cv, r, rMd, fill)
-		strokeRound(cv, r, rMd, T.Edge)
-		drawText(cv, d.Letter, uiSemibold(14), T.Text, rect{r.X + 14, r.Y + 8, 60, 26}, taLeft)
+		if p.strip.hover == fmt.Sprintf("drv:%d", i) {
+			fill = over(fill, ink, stateHover)
+		}
+		fillRound(cv, r, rLg, fill)
+		cardEdge(cv, r, rLg)
 		used := d.Total - d.Free
 		frac := 0.0
 		if d.Total > 0 {
 			frac = float64(used) / float64(d.Total)
 		}
-		drawText(cv, fmt.Sprintf("%s · %.0f%% used", d.Kind, frac*100), uiFont(8), T.Muted, rect{r.X + 14, r.Y + 32, 140, 16}, taLeft)
+		letter := uiSemibold(14)
+		letterW := textWidth(cv, d.Letter, letter) + 8
+		drawText(cv, d.Letter, letter, ink, rect{r.X + 16, r.Y + 9, letterW, 26}, taLeft)
+		if r.W >= 200 {
+			drawText(cv, d.Kind, uiFont(9), muted, rect{r.X + 16 + letterW, r.Y + 11, r.W - letterW - 116, 24}, taLeft)
+		}
+		drawText(cv, fmt.Sprintf("%.0f%% used", frac*100), uiSemibold(10), ink, rect{r.X + r.W - 96, r.Y + 10, 80, 24}, taRight)
+		room := fmt.Sprintf("%s free of %s", fmtBytes(d.Free), fmtBytes(d.Total))
+		if textWidth(cv, room, uiFont(9)) > r.W-32 {
+			room = fmtBytes(d.Free) + " free"
+		}
+		drawText(cv, room, uiFont(9), muted, rect{r.X + 16, r.Y + 36, r.W - 32, 18}, taLeft)
 		barC := T.Disk
 		switch {
 		case frac > 0.9:
@@ -161,14 +192,14 @@ func (p *diskPage) paintStrip(cv *walk.Canvas, w, h int) {
 		case frac > 0.75:
 			barC = T.Warn
 		}
-		bar := rect{r.X + 14, r.Y + r.H - 24, r.W - 28, 8}
-		fillRound(cv, bar, rFull, T.Tint)
-		fillRound(cv, rect{bar.X, bar.Y, int(float64(bar.W) * frac), bar.H}, rFull, barC)
-		drawText(cv, fmt.Sprintf("%s free of %s", fmtBytes(d.Free), fmtBytes(d.Total)), uiFont(9), T.Muted,
-			rect{r.X + 80, r.Y + 8, r.W - 92, 40}, walk.TextRight|walk.TextVCenter|walk.TextSingleLine)
+		if cur && !highContrast {
+			barC = T.OnHero
+		}
+		progress(cv, rect{r.X + 16, r.Y + r.H - 20, r.W - 32, 4}, frac, barC, fill)
 		p.strip.addItem(r, fmt.Sprintf("drv:%d", i),
 			fmt.Sprintf("Drive %s, %s, %.0f%% used, %s free of %s", d.Letter, d.Kind, frac*100, fmtBytes(d.Free), fmtBytes(d.Total)),
 			ctlListItem, cur)
+		p.strip.ringRadius(rLg)
 	}
 }
 
@@ -260,8 +291,7 @@ func (p *diskPage) render() {
 			kind = "Folder"
 			files = commaInt(e.Files)
 		}
-		bar := strings.Repeat("█", int(share*14+0.5))
-		rows = append(rows, []string{name, fmtBytes(uint64(e.Size)), fmt.Sprintf("%.1f%%  %s", share*100, bar),
+		rows = append(rows, []string{name, fmtBytes(uint64(e.Size)), fmt.Sprintf("%.1f%%", share*100),
 			files, kind, e.Path})
 	}
 	p.model.set(rows)
@@ -273,7 +303,10 @@ func (p *diskPage) render() {
 	if p.res.Cancelled {
 		extra += " · stopped early, sizes are partial"
 	}
-	p.setResultStatus(fmt.Sprintf("%s · %d shown · %s in %s files · %.1fs%s", p.root, len(rows), fmtBytes(uint64(p.res.Total)), commaInt(p.res.Files), p.res.Elapsed.Seconds(), extra))
+	if t := p.res.Elapsed.Seconds(); t >= 0.1 {
+		extra = fmt.Sprintf(" · %.1f s", t) + extra
+	}
+	p.setResultStatus(fmt.Sprintf("%s · %s shown · %s in %s files%s", p.root, commaInt(int64(len(rows))), fmtBytes(uint64(p.res.Total)), commaInt(p.res.Files), extra))
 }
 
 func (p *diskPage) selectedEntry() (metrics.ScanEntry, bool) {

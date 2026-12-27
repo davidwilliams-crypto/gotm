@@ -24,7 +24,7 @@ func (t *diagnosticsTab) inspect() {
 			}
 		}
 	}
-	t.app.errBox("Analyze wait chain", errors.New("select a currently unresponsive application, or choose a running app on Processes"))
+	t.app.errBox("Analyze wait chain", errors.New("select an app that is not responding, or right-click a running app on Processes"))
 }
 
 func (t *procsTab) diagnose(dump bool) {
@@ -40,7 +40,7 @@ func (a *App) diagnose(target metrics.Target, dump bool) {
 	title := "Analyze wait chain"
 	if dump {
 		title = "Save diagnostic minidump"
-		if !a.confirm(title, fmt.Sprintf("Save a filtered stack diagnostic for %s?\n\nThis may briefly pause the app. The file can contain private information. It stays in your local GOTM Diagnostics folder until you delete it.", target)) {
+		if !a.confirm(title, fmt.Sprintf("Save a filtered stack diagnostic for %s?\n\nThis may briefly pause the app. The file can contain private information. It stays in your local gotm Diagnostics folder until you delete it.", target)) {
 			return
 		}
 	}
@@ -77,16 +77,20 @@ func (a *App) showWaitReport(report string) {
 	var dlg *walk.Dialog
 	var closeButton *walk.PushButton
 	var detail *walk.TextEdit
-	err := decl.Dialog{AssignTo: &dlg, Title: "Wait chain", CancelButton: &closeButton, Size: decl.Size{Width: 700, Height: 390}, Layout: decl.VBox{}, Children: []decl.Widget{
-		decl.TextEdit{AssignTo: &detail, Text: report, ReadOnly: true, VScroll: true, StretchFactor: 1, Accessibility: decl.Accessibility{Name: "Thread dependencies and wait states"}},
-		decl.Composite{Layout: decl.HBox{MarginsZero: true}, Children: []decl.Widget{
-			decl.HSpacer{}, decl.PushButton{AssignTo: &closeButton, Text: "Close", OnClicked: func() { dlg.Cancel() }},
-		}},
-	}}.Create(a.mw)
+	d := newDialog(decl.Dialog{AssignTo: &dlg, Title: "Wait chain", DefaultButton: &closeButton, CancelButton: &closeButton, MinSize: decl.Size{Width: 640, Height: 420}})
+	d.Children = []decl.Widget{
+		decl.Label{Text: "What each thread is waiting for.", TextColor: T.Muted},
+		scrollBox(0, decl.TextEdit{AssignTo: &detail, Text: report, ReadOnly: true, VScroll: true, StretchFactor: 1,
+			Background: decl.SolidColorBrush{Color: T.High}, TextColor: T.Text,
+			Accessibility: decl.Accessibility{Name: "Thread dependencies and wait states"}}),
+		dialogButtons(decl.HSpacer{}, dialogButton(&closeButton, "Close", buttonPrimary, func() { dlg.Cancel() })),
+	}
+	err := d.Create(a.mw)
 	if err != nil {
 		a.errBox("Wait chain", err)
 		return
 	}
-	dlg.Starting().Attach(func() { _ = detail.SetFocus() })
+	styleDialog(dlg)
+	dlg.Starting().Attach(func() { _ = detail.SetFocus(); detail.SetTextSelection(0, 0) })
 	dlg.Run()
 }

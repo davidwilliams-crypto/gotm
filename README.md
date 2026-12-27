@@ -1,7 +1,7 @@
 # gotm
 
 A **native Windows task manager written in Go**: a metrics core that reads the
-system directly (no cgo, no third-party runtime) behind a dark, owner-drawn
+system directly (no cgo, no third-party runtime) behind an owner-drawn, Material 3
 Win32 interface. No browser, no local web server.
 
 ```
@@ -22,7 +22,7 @@ launches of `taskmgr.exe` (including Ctrl+Shift+Esc and the usual Windows Task
 Manager commands) open gotm's Processes page. The switch applies to every user
 on the PC and remains off until enabled explicitly.
 
-Choose **Restore Windows Task Manager** in the same place to turn it off.
+Turn the same switch off to restore Windows Task Manager.
 Uninstall restores any routing still owned by that installation before removing
 the executable. Existing replacements or active launch filters from another
 program are preserved; restore those through their owning program first.
@@ -74,12 +74,12 @@ to sign both executables (each build also verifies its signatures):
 | **Processes** | program icons; sort, search, **tree view** (collapse, subtree totals), group by name; end task / tree, priority (button menu or right-click ▸ Set priority), affinity, suspend / resume, open location; double-click opens a program's folder (or expands a branch in the tree) |
 | **Startup apps** | registry Run keys, Startup folders, logon scheduled tasks; tick to enable/disable |
 | **Services** | state, start type, PID; start / stop / restart |
-| **Insights ▸ Power & Freq** | sensor tree with live / min / max: CPU clocks per core, ACPI thermal zones, utilization, memory, one group per GPU (temperatures, clocks, power, voltage, fan, engines, memory), drive temperature and NVMe health, power plan; search includes collapsed branches |
-| **Insights ▸ Flight Recorder** | manually started timeline of CPU / memory / GPU; scrub with the mouse or keyboard; markers at the selected moment; CSV export; optional on-disk history |
+| **Insights ▸ Power & frequency** | sensor tree with live / min / max: CPU clocks per core, ACPI thermal zones, utilization, memory, one group per GPU (temperatures, clocks, power, voltage, fan, engines, memory), drive temperature and NVMe health, power plan; search includes collapsed branches |
+| **Insights ▸ Flight recorder** | manually started timeline of CPU / memory / GPU; scrub with the mouse or keyboard; markers at the selected moment; CSV export; optional on-disk history |
 | **Insights ▸ Connections** | TCP/UDP endpoints with owning process, state and binding (Network vs Local only); binding alone does not determine firewall reachability |
-| **Insights ▸ Installed Apps** | programs registered with Windows: version, publisher, size, date; open folder; uninstall |
+| **Insights ▸ Installed apps** | programs registered with Windows: version, publisher, size, date; open folder; uninstall |
 | **Insights ▸ Drivers** | kernel / file-system drivers with publisher and version; filter to running or non-Microsoft |
-| **Insights ▸ Disk Space** | drive capacity; folder-size breakdown and largest files for any folder; drill in, cancel, open in Explorer; partial and unreadable results are labelled |
+| **Insights ▸ Disk space** | drive capacity; folder-size breakdown and largest files for any folder; drill in, cancel, open in Explorer; partial and unreadable results are labelled |
 | **Settings** | refresh rate, graph history, process columns, alert thresholds, recorder persistence, AMD Ryzen sensors (scrolls) |
 
 ## Keyboard
@@ -108,13 +108,13 @@ and a tray notification. All pages are available; the sidebar groups advanced to
 
 ## Accessibility
 
-- **Screen readers.** The owner-drawn surfaces (sidebar, Performance, Settings, Flight Recorder, drive strip, header and status bar) carry their own UI Automation provider (`internal/ui/uia.go`): every card, chip, row of facts and button is an element with a name, a control type, a bounding rectangle and the Invoke / SelectionItem / Toggle patterns, and keyboard focus inside a canvas raises focus-changed events. Tables, buttons and search boxes are native and named. Verified with a UI Automation client; invoking a sidebar item navigates.
+- **Screen readers.** The owner-drawn surfaces (sidebar, Performance, Settings, Flight recorder, drive strip, header and status bar) carry their own UI Automation provider (`internal/ui/uia.go`): every card, chip, row of facts and button is an element with a name, a control type, a bounding rectangle and the Invoke / SelectionItem / Toggle patterns, and keyboard focus inside a canvas raises focus-changed events. Tables, buttons and search boxes are native and named. Verified with a UI Automation client; invoking a sidebar item navigates.
 - **Keyboard.** Every drawn surface is reachable with Tab and operated with the arrow keys, Home/End, Space and Enter; Ctrl+1…0 reach every page directly.
 - **High contrast.** When a Windows high-contrast theme is active, gotm builds its palette from the system colours (window, text, selection, disabled text), outlines every card and separator in the text colour, keeps the resource hues legible against the chosen background, and switches live when the theme changes. `GOTM_HIGH_CONTRAST=1` forces that palette for testing.
 
 ## v0.7.0 polish
 
-- Larger table text, stronger secondary-text contrast, separate action/search rows, accessible button names, and visible keyboard focus.
+- Larger table text, stronger secondary-text contrast, accessible button names, and visible keyboard focus.
 - Stable row identities preserve selections through sorting and refreshes. Numeric columns sort by value; text columns sort by their full text.
 - Settings save through an atomic file replacement. Failed saves retain the previous running configuration; process sorting survives other settings changes.
 - Recorder replay sorts and deduplicates saved history and ignores future samples. Pausing freezes the visible timeline; clearing immediately allows a new sample.
@@ -136,7 +136,7 @@ Verified by sampling the window ~75 times a second for 8 s per page: the visible
 |---|---|
 | `main.go` | init, flags |
 | `internal/metrics` | sampler + Windows readers: processes, CPU, memory, PDH, services, startup, **power, drive health, connections, apps, drivers, users, disk scan, flight recorder, sensor tree**; `tree.go` builds flat / tree / grouped process rows |
-| `internal/ui` | Walk-based UI: `app.go` window, `shell.go` sidebar/header/footer/tray/alerts, `theme.go` (dark and high-contrast palettes) + `gfx.go` drawing, `widgets.go` canvas views and buttons, `uia.go` UI Automation provider for the drawn surfaces, `grid.go` table pages, one file per page |
+| `internal/ui` | Walk-based UI: `app.go` window, `shell.go` sidebar/header/footer/tray/alerts, `theme.go` (dark, light and high-contrast palettes) + `shape.go`/`gfx.go` drawing, `controls.go` Material components, `surfaces.go` table cards and the search bar, `header.go` table headers, `widgets.go` canvas views and buttons, `uia.go` UI Automation provider for the drawn surfaces, `grid.go` table pages, one file per page |
 | `internal/config` | `%APPDATA%\gotm\config.json` |
 | `winres/`, `tools/genicon` | icon (drawn by `internal/art`, one PNG per size), version info, manifest → `rsrc_windows_amd64.syso` |
 | `internal/art` | gotm's own artwork: the application icon, the placeholder for programs without an icon, table check boxes |
@@ -170,7 +170,7 @@ Verified by sampling the window ~75 times a second for 8 s per page: the visible
 ## Customizing
 
 1. **Settings page / `config.json`** — refresh, history, columns, alerts, recorder.
-2. **Theme** — one `palette` in `internal/ui/theme.go` (and `blend()` for tints).
+2. **Theme** — Settings > Appearance picks System, Light or Dark and one of six colours; `config.json` takes any seed as `"accent": "#rrggbb"`. `internal/material` grows the whole Material 3 scheme from that seed, and `internal/ui/theme.go` maps its roles to one `palette`.
 3. **Process columns** — `colDefs()` in `internal/ui/procs.go`.
 4. **Metrics** — add a field to `Snapshot` (`internal/metrics/sampler.go`), read it in `tick()`, draw it on a page.
 5. **Pages** — implement the small `page` interface (`build/init/shown/tick`), add it to the list in `app.go`.
@@ -189,7 +189,7 @@ Verified by sampling the window ~75 times a second for 8 s per page: the visible
 - GPU utilization needs WDDM counters; native sensor fallback uses optional WDDM performance queries. Availability depends on the installed driver. API layouts follow [Microsoft's Windows SDK headers](https://github.com/microsoft/win32metadata/tree/main/generation/WinSDK/RecompiledIdlHeaders/shared).
 - Scheduled-task startup entries come from `schtasks /query /xml` (independent of the display language).
 - Screen readers hear the drawn surfaces through gotm's own UI Automation provider; the graphs themselves are summarised by their captions and values rather than read point by point.
-- Dark theme (or the system's high-contrast colours). Context menus and table headers are dark (via the same uxtheme dark-mode switches Explorer uses, looked up defensively); native dialogs such as file pickers and message boxes stay light.
+- Dark or light theme (or the system's high-contrast colours). Context menus and scroll bars follow it (via the same uxtheme dark-mode switches Explorer uses, looked up defensively); native dialogs such as file pickers and message boxes keep the system look.
 - The executable is unsigned; SmartScreen and some AV products may warn.
 - UI models and keyboard logic are unit-tested without creating windows. Actual window rendering and native dialogs require the embedded Windows manifest and live inspection.
 

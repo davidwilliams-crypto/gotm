@@ -54,7 +54,7 @@ func RestartExplorer() error {
 	}
 	defer restartingShell.Store(false)
 	if _, other := ElevatedAs(); other {
-		return errors.New("open GOTM as the signed-in user to restart Explorer")
+		return errors.New("open gotm as the signed-in user to restart Explorer")
 	}
 	dir, err := windows.GetWindowsDirectory()
 	if err != nil {

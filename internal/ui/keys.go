@@ -65,6 +65,7 @@ func (r *keyRouter) OnPreTranslate(msg *win.MSG) bool {
 		return false
 	}
 	key, mods := walk.Key(msg.WParam), walk.ModifiersDown()
+	keyCues = true
 	for _, k := range r.keys {
 		if k.key == key && k.mods == mods && (k.guard == nil || k.guard()) {
 			// Ignore auto-repeat for commands that open dialogs or flip toggles.
@@ -175,18 +176,13 @@ func (a *App) focusPage() {
 	_ = a.mw.SetFocus()
 }
 
-const emSetCueBanner = 0x1501
-
 // searchCue shows placeholder text in a search box even while it has focus,
 // and wires Esc (clear, back to the list) and Down (into the list).
 func searchCue(le *walk.LineEdit, text string, list walk.Window) {
 	if le == nil {
 		return
 	}
-	p, err := syscallUTF16(text)
-	if err == nil {
-		win.SendMessage(win.HWND(le.Handle()), emSetCueBanner, 1, uintptr(unsafe.Pointer(p)))
-	}
+	plainEdit(le, text)
 	le.KeyDown().Attach(func(key walk.Key) {
 		switch key {
 		case walk.KeyEscape:
@@ -210,6 +206,6 @@ func comboCue(cb *walk.ComboBox, text string) {
 		return
 	}
 	if p, err := syscallUTF16(text); err == nil {
-		win.SendMessage(win.HWND(cb.Handle()), cbSetCueBanner, 0, uintptr(unsafe.Pointer(p)))
+		sendPtr(win.HWND(cb.Handle()), cbSetCueBanner, 0, uintptr(unsafe.Pointer(p)))
 	}
 }

@@ -62,7 +62,7 @@ func TestRecorderStatusAtConstrainedSize(t *testing.T) {
 		}
 		paint()
 		find("Recording off")
-		find("Start recording")
+		find("Nothing recorded yet")
 		if len(p.view.hits) != 0 {
 			t.Error("empty recording advertises selectable samples")
 		}
@@ -106,12 +106,12 @@ func TestRecorderCommandsFitAtConstrainedSize(t *testing.T) {
 			panic(err)
 		}
 		defer mw.Dispose()
+		mw.SetFont(uiFont(10))
 		a := navigationTestApp(mw)
 		p := newRecorderPage(a)
 		if err := p.build().Create(decl.NewBuilder(a.right)); err != nil {
 			panic(err)
 		}
-		body := walk.CreateLayoutItemsForContainer(p.view.cw.Parent())
 		// The test window stays hidden. Include its native children in Walk's
 		// layout just as it does for a visible recorder page.
 		var includeChildren func(walk.ContainerLayoutItem)
@@ -123,16 +123,19 @@ func TestRecorderCommandsFitAtConstrainedSize(t *testing.T) {
 				}
 			}
 		}
-		includeChildren(body)
-		// Start with an expanded window before measuring the user's contraction.
-		body.Children()[0].Geometry().ClientSize = walk.Size{Width: walk.IntFrom96DPI(1200, mw.DPI()), Height: 34}
-		narrowBody := walk.Size{Width: walk.IntFrom96DPI(460, mw.DPI()), Height: 400}
-		if min := body.MinSizeForSize(narrowBody); min.Width > narrowBody.Width {
-			t.Errorf("wide recorder prevents shrinking to %d: native minimum %d", narrowBody.Width, min.Width)
+		layout := func() walk.ContainerLayoutItem {
+			body := walk.CreateLayoutItemsForContainer(p.view.cw.Parent())
+			includeChildren(body)
+			return body
 		}
-		for _, width := range []int{412, 850, 1200} {
+		for _, width := range []int{narrowest, 412, 850, 1200} {
 			pixels := walk.IntFrom96DPI(width, mw.DPI())
+			p.fitToolbar(width) // as the main window does when its size changes
+			body := layout()
 			body.Geometry().ClientSize = walk.Size{Width: pixels + walk.IntFrom96DPI(48, mw.DPI()), Height: walk.IntFrom96DPI(460, mw.DPI())}
+			if least := body.MinSizeForSize(body.Geometry().ClientSize).Width; least > body.Geometry().ClientSize.Width {
+				t.Errorf("at %d units the page keeps the window %d pixels wide, more than %d", width, least, body.Geometry().ClientSize.Width)
+			}
 			bar := body.PerformLayout()[0]
 			controls := bar.Item.(walk.ContainerLayoutItem)
 			controls.Geometry().ClientSize = walk.Size{Width: bar.Bounds.Width, Height: bar.Bounds.Height}

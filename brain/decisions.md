@@ -53,3 +53,13 @@
 2026-11-14 — Icon tile is the light-theme accent #2152e5, not navy. **Why:** it must read on gotm's own dark canvas, on a light taskbar and on high-contrast white.
 2026-11-14 — Programs whose shell icon is the stock program picture show gotm's placeholder. **Why:** that stock picture is the dated one that made the process list look rough; it carries no information a placeholder does not.
 2026-11-14 — The app icon is three rising bars, not a usage line (user's choice from the comparison sheet). **Why:** it stays crisp and recognisable at 16 pixels, where the line turned soft.
+2026-12-26 — Material 3 replaces Meridian as gotm's design language (user's request). **Why:** the user asked for m3.material.io applied to the whole app.
+2026-12-26 — The scheme uses the Vibrant variant, seeded with the icon's blue #2152e5; the light hero card's chroma is capped. **Why:** the default variant is greyer than the brand, and Vibrant's light container turns neon for green.
+2026-12-26 — Expressive shapes and connected button groups, but compact row heights and a labelled sidebar. **Why:** a task manager needs density, and the small-window layouts are tested limits.
+2026-12-26 — Geist and Segoe Fluent Icons stay instead of Roboto and Material Symbols. **Why:** Geist is already bundled with tabular digits; new fonts need a download and add size.
+2026-12-26 — Dark stays the default theme; System and Light are choices. **Why:** existing users should not see a different brightness after an update.
+2026-12-26 — Rare Processes commands moved to a "..." menu. **Why:** the wider pill buttons must still fit the smallest window.
+2026-12-26 — Search and page commands share one row and wrap to two only when they do not fit. **Why:** it gives tables more height at normal sizes without clipping commands on small screens. This settles the toolbar part of docs/interface-mockups.html unless the user prefers another layout.
+2026-12-26 — Scroll bars, dialogs and check marks are painted by gotm, except in high contrast and in the recovery window. **Why:** Windows draws them light or in the wrong colours on a themed page, while those two modes must stay as plain and dependable as possible.
+2026-12-26 — Window messages that carry the address of a Go variable must use `sendPtr`. **Why:** a window procedure written in Go can move the stack during the message, and Windows then writes to freed memory.
+2026-12-26 — Page names use sentence case ("Disk space", "Power & frequency"). **Why:** Material writes labels that way, and the names had been mixed.

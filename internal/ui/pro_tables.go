@@ -37,9 +37,9 @@ func newPowerPage(a *App) *powerPage {
 	g.filterPlaceholder = "Search sensors"
 	g.onFilter = func() { p.render() }
 	g.activate = p.toggleSelected
-	p.bExpand = newButton("Expand all", "", 108, func() { p.collapsed = map[string]bool{}; p.render() })
-	p.bFold = newButton("Collapse all", "", 116, p.collapseAll)
-	g.left = []decl.Widget{p.bExpand.widget(), p.bFold.widget()}
+	p.bExpand = newButton("Expand all", "\uE740", func() { p.collapsed = map[string]bool{}; p.render() })
+	p.bFold = newButton("Collapse all", "\uE73F", p.collapseAll)
+	g.left = []*button{p.bExpand, p.bFold}
 	g.model.keyCol = 4
 	g.model.tint = func(row, col int, text string) (walk.Color, bool) {
 		r := g.model.rows[row]
@@ -180,9 +180,9 @@ func (p *powerPage) label(r *metrics.SensorRow, folded bool) string {
 	indent := strings.Repeat("    ", r.Depth)
 	text := indent + "   " + r.Name
 	if r.Group {
-		caret := "▼ "
+		caret := "▾ "
 		if folded {
-			caret = "▶ "
+			caret = "▸ "
 		}
 		text = indent + caret + r.Name
 	}
@@ -238,18 +238,18 @@ type connsPage struct {
 
 func newConnsPage(a *App) *connsPage {
 	g := newGridPage(a, pgConnections, []decl.TableViewColumn{
-		col("Proto", 64), col("Local address", 250), col("Remote address", 250), col("State", 110),
-		colR("PID", 66), col("Process", 190), col("Exposure", 100),
+		col("Proto", 58), col("Local address", 208), col("Remote address", 208), col("State", 96),
+		colR("PID", 60), col("Process", 140), col("Exposure", 86),
 	})
 	p := &connsPage{gridPage: g, names: map[uint32]string{}}
 	g.filterPlaceholder = "Search address, port, process"
 	g.onFilter = p.apply
-	p.bRefr = newButton("Refresh", "", 110, p.load)
-	p.listenOnly = newButton("Listening only", "", 150, func() { p.listenOnly.set(true, !p.listenOnly.active); p.apply() })
+	p.bRefr = newButton("Refresh", "", p.load)
+	p.listenOnly = newButton("Listening only", "\uE71C", func() { p.listenOnly.set(true, !p.listenOnly.active); p.apply() })
 	p.listenOnly.toggle = true
-	p.hideLocal = newButton("Hide loopback", "", 140, func() { p.hideLocal.set(true, !p.hideLocal.active); p.apply() })
+	p.hideLocal = newButton("Hide loopback", "\uED1A", func() { p.hideLocal.set(true, !p.hideLocal.active); p.apply() })
 	p.hideLocal.toggle = true
-	g.left = []decl.Widget{p.bRefr.widget(), p.listenOnly.widget(), p.hideLocal.widget()}
+	g.left = []*button{p.bRefr, p.listenOnly, p.hideLocal}
 	g.model.keyCol = 7 // protocol, endpoints and owning PID
 	g.model.tint = func(row, col int, text string) (walk.Color, bool) {
 		switch {
@@ -344,7 +344,7 @@ func (p *connsPage) apply() {
 	if !p.model.update(rows) {
 		p.model.set(rows)
 	}
-	p.setResultStatus(fmt.Sprintf("%d shown · %d established · %d listening · Network = not loopback; firewall rules still apply", len(rows), established, listening))
+	p.setResultStatus(fmt.Sprintf("%s shown · %s established · %d listening · Network = not loopback; firewall rules still apply", commaInt(int64(len(rows))), commaInt(int64(established)), listening))
 }
 
 // =============================================================================
@@ -372,11 +372,11 @@ func newAppsPage(a *App) *appsPage {
 	g.onFilter = p.apply
 	g.onSelect = p.updateButtons
 	g.model.keyCol = 6
-	p.bRefr = newButton("Refresh", "", 110, func() { p.loaded = false; p.load() })
-	p.bLoc = newButton("Open folder", "", 124, p.openLocation)
-	p.bUnin = newButton("Uninstall…", "", 124, p.uninstall)
+	p.bRefr = newButton("Refresh", "", func() { p.loaded = false; p.load() })
+	p.bLoc = newButton("Open folder", "", p.openLocation)
+	p.bUnin = newButton("Uninstall…", "", p.uninstall)
 	p.bUnin.danger = true
-	g.left = []decl.Widget{p.bRefr.widget(), p.bLoc.widget(), p.bUnin.widget()}
+	g.left = []*button{p.bRefr, p.bLoc, p.bUnin}
 	return p
 }
 
@@ -484,7 +484,7 @@ func (p *appsPage) uninstall() {
 		p.app.mw.Synchronize(func() {
 			switch {
 			case res == metrics.ErrRestartNeeded:
-				walk.MsgBox(p.app.mw, "Uninstall", res.Error(), walk.MsgBoxIconInformation)
+				message(p.app.mw, "Uninstall", sentence(res.Error()), walk.MsgBoxIconInformation)
 			case res != nil:
 				p.app.errBox("Uninstall", fmt.Errorf("%s: %w", a.Name, res))
 			}
@@ -517,12 +517,12 @@ func newDriversPage(a *App) *driversPage {
 	g.filterPlaceholder = "Search drivers"
 	g.onFilter = p.apply
 	g.model.keyCol = 0
-	p.bRefr = newButton("Refresh", "", 110, func() { p.loaded = false; p.load() })
-	p.running = newButton("Running only", "", 130, func() { p.running.set(true, !p.running.active); p.apply() })
+	p.bRefr = newButton("Refresh", "", func() { p.loaded = false; p.load() })
+	p.running = newButton("Running only", "\uE71C", func() { p.running.set(true, !p.running.active); p.apply() })
 	p.running.toggle = true
-	p.nonMS = newButton("Non-Microsoft", "", 136, func() { p.nonMS.set(true, !p.nonMS.active); p.apply() })
+	p.nonMS = newButton("Non-Microsoft", "\uE71C", func() { p.nonMS.set(true, !p.nonMS.active); p.apply() })
 	p.nonMS.toggle = true
-	g.left = []decl.Widget{p.bRefr.widget(), p.running.widget(), p.nonMS.widget()}
+	g.left = []*button{p.bRefr, p.running, p.nonMS}
 	g.model.tint = func(row, col int, text string) (walk.Color, bool) {
 		if col == 2 && text == "Running" {
 			return T.Good, true

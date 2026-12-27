@@ -26,7 +26,7 @@ func TestCommandFeedbackDistinguishesPressAndHover(t *testing.T) {
 		}
 		defer cv.Dispose()
 		for _, kind := range []string{"plain", "toggled", "danger"} {
-			b := newButton("Command", "", 100, nil)
+			b := newButton("Command", "", nil)
 			b.active, b.danger = kind == "toggled", kind == "danger"
 			colors := make(map[win.COLORREF]bool)
 			for _, state := range []string{"rest", "hover", "press", "disabled"} {
@@ -49,6 +49,9 @@ func TestCommandFeedbackDistinguishesPressAndHover(t *testing.T) {
 	})
 }
 
+// narrowest is the page body in a window of 640 units, the smallest there is.
+var narrowest = bodyWidthIn(640 - 16)
+
 func TestProcessCommandsFitNarrowTableBody(t *testing.T) {
 	runNativeTest(t, func() {
 		mw, err := walk.NewMainWindow()
@@ -67,9 +70,10 @@ func TestProcessCommandsFitNarrowTableBody(t *testing.T) {
 			for i := 0; i < bar.Children().Len(); i++ {
 				bar.Children().At(i).SetAlwaysConsumeSpace(true)
 			}
-			item := walk.CreateLayoutItemsForContainer(bar)
 			dpi := bar.DPI()
-			for _, width := range []int{408, 450, 650, 1020} {
+			for _, width := range []int{narrowest, 408, 450, 650, 1020} {
+				a.procs.fitToolbar(width) // as the main window does when its size changes
+				item := walk.CreateLayoutItemsForContainer(bar)
 				px := walk.IntFrom96DPI(width, dpi)
 				item.Geometry().ClientSize = walk.Size{Width: px, Height: walk.IntFrom96DPI(38, dpi)}
 				results := item.PerformLayout()
@@ -86,6 +90,76 @@ func TestProcessCommandsFitNarrowTableBody(t *testing.T) {
 					}
 					right = b.X + b.Width
 				}
+			}
+		}
+	})
+}
+
+// Search and every command must stay inside the narrowest table body, on every
+// page built from the shared shell, and come back to one row when it is wide.
+func TestGridToolbarsFitNarrowTableBody(t *testing.T) {
+	runNativeTest(t, func() {
+		mw, err := walk.NewMainWindow()
+		if err != nil {
+			panic(err)
+		}
+		defer mw.Dispose()
+		a := navigationTestApp(mw)
+		for name, g := range map[string]*gridPage{
+			"power": newPowerPage(a).gridPage, "connections": newConnsPage(a).gridPage, "apps": newAppsPage(a).gridPage,
+			"drivers": newDriversPage(a).gridPage, "disk": newDiskPage(a).gridPage, "services": newServicesTab(a).gridPage,
+			"startup": newStartupTab(a).gridPage, "users": newUsersTab(a).gridPage, "history": newHistoryTab(a).gridPage,
+			"diagnostics": newDiagnosticsTab(a).gridPage,
+		} {
+			host, err := walk.NewComposite(a.right)
+			if err != nil {
+				panic(err)
+			}
+			_ = host.SetLayout(walk.NewVBoxLayout())
+			for _, row := range g.bar.build(searchBar(&g.filter, "Search", nil), g.left) {
+				if err := row.Create(decl.NewBuilder(host)); err != nil {
+					panic(err)
+				}
+			}
+			dpi := host.DPI()
+			for i := 0; i < g.bar.cmds.Children().Len(); i++ {
+				g.bar.cmds.Children().At(i).SetAlwaysConsumeSpace(true)
+			}
+			check := func(bar *walk.Composite, px int) (cmds int) {
+				for i := 0; i < bar.Children().Len(); i++ {
+					bar.Children().At(i).SetAlwaysConsumeSpace(true)
+				}
+				item := walk.CreateLayoutItemsForContainer(bar)
+				item.Geometry().ClientSize = walk.Size{Width: px, Height: walk.IntFrom96DPI(34, dpi)}
+				right := 0
+				for _, child := range item.PerformLayout() {
+					b := child.Bounds
+					if b.X < right || b.X+b.Width > px {
+						t.Errorf("%s: %+v is outside %d pixels", name, b, px)
+					}
+					right = b.X + b.Width
+					if child.Item.Handle() == g.bar.cmds.Handle() {
+						cmds = b.Width
+					}
+				}
+				return cmds
+			}
+			for _, width := range []int{narrowest, 408, 450, 650, 1020} {
+				g.fitToolbar(width)
+				px := walk.IntFrom96DPI(width, dpi)
+				inner := check(g.bar.row, px)
+				if g.bar.stacked {
+					inner = check(g.bar.below, px)
+				}
+				if inner == 0 {
+					t.Errorf("%s: no commands at width %d", name, width)
+				}
+				if got := check(g.bar.cmds, inner); got != 0 {
+					t.Error("commands inside themselves")
+				}
+			}
+			if g.bar.stacked {
+				t.Errorf("%s: a wide toolbar keeps two rows", name)
 			}
 		}
 	})
@@ -175,7 +249,7 @@ func TestNativeSelectionPaintUsesPalette(t *testing.T) {
 				continue
 			}
 			var row win.RECT
-			if win.SendMessage(lv, win.LVM_GETITEMRECT, 1, uintptr(unsafe.Pointer(&row))) == 0 {
+			if sendPtr(lv, win.LVM_GETITEMRECT, 1, uintptr(unsafe.Pointer(&row))) == 0 {
 				panic("missing selected item")
 			}
 

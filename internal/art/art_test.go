@@ -18,7 +18,7 @@ func TestAppIconAtEverySize(t *testing.T) {
 		}
 		top := img.NRGBAAt(size/2, size/8+1)
 		if top != (color.NRGBA{0x21, 0x52, 0xe5, 0xff}) {
-			t.Errorf("size %d: tile colour %v, want the Meridian accent", size, top)
+			t.Errorf("size %d: tile colour %v, want the icon's blue", size, top)
 		}
 		whites := 0
 		for i := 0; i < len(img.Pix); i += 4 {

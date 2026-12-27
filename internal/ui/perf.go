@@ -145,7 +145,7 @@ func (p *perfPage) build() decl.Widget {
 		Children: []decl.Widget{
 			p.app.heads[pgPerformance].declare(0, 76, 0, 76, 0),
 			p.v.declare(0, 0, 0, 0, bodyStretch),
-			p.app.foots[pgPerformance].declare(0, 32, 0, 32, 0),
+			p.app.foots[pgPerformance].declare(0, footHeight, 0, footHeight, 0),
 		},
 	}
 }
@@ -448,6 +448,9 @@ func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
 	valueFont := uiSemibold(23)
 	valueW := textWidth(cv, value, valueFont) + 4
 	drawText(cv, title, uiSemibold(17), T.Text, rect{x0, 3, dw - valueW - 12, 36}, taLeft)
+	if kind == resCPU && chipInHeader(dw) {
+		p.coreChip(cv, rect{x0 + textWidth(cv, title, uiSemibold(17)) + 16, 8, 138, 28})
+	}
 	drawText(cv, value, valueFont, resColor(kind), rect{x0 + dw - valueW, 1, valueW, 38}, taRight)
 	drawText(cv, device, uiFont(10), T.Text, rect{x0, 39, dw, 19}, taLeft)
 	spanW := textWidth(cv, span, uiFont(9)) + 4
@@ -455,9 +458,7 @@ func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
 	drawText(cv, span, uiFont(9), T.Muted, rect{x0 + dw - spanW, 59, spanW, 18}, taRight)
 	v.addText(rect{x0, 3, dw, 74}, fmt.Sprintf("%s: %s. %s. %s. %s", title, value, device, sub, span))
 	if kind != resNet && value != "n/a" {
-		bar := rect{x0, 82, dw, 3}
-		fillRect(cv, bar, T.Tint)
-		fillRect(cv, rect{bar.X, bar.Y, clampI(int(float64(dw)*pct/100), 0, dw), bar.H}, resColor(kind))
+		progress(cv, rect{x0, 82, dw, 4}, pct/100, resColor(kind), T.Bg)
 	} else {
 		hline(cv, x0, x0+dw, 83, T.Line)
 	}
@@ -469,15 +470,14 @@ func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
 	}
 	stats := p.statsFor(cur, s)
 	statCols := clampI(dw/142, 2, 4)
-	const factStep = 50
-	statH := ((len(stats)+statCols-1)/statCols)*factStep + 12
+	statH := factsHeight(stats, statCols) + 4
 	const minGraph = 112
 	bodyH := max(1, h-top)
 	gridH, cols, rows, cellH := 0, 0, 0, 0
 	if kind == resCPU && p.perCore && len(s.Cores) > 0 {
-		cols = perCoreCols(dw, len(s.Cores), bodyH-minGraph-statH)
+		cols = perCoreCols(dw, len(s.Cores), bodyH-minGraph-statH-12)
 		rows = (len(s.Cores) + cols - 1) / cols
-		cellH = clampI((bodyH-minGraph-statH-8)/rows-6, 38, 52)
+		cellH = clampI((bodyH-minGraph-statH-20)/rows-6, coreTileMin, 52)
 		gridH = rows*(cellH+6) + 8
 	}
 	gh := max(minGraph, bodyH-gridH-statH-12)
@@ -491,16 +491,17 @@ func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
 	// per-core grid
 	y := gr.Y + gr.H + 8
 	if gridH > 0 {
-		cw := (dw - (cols-1)*8) / cols
 		for i, c := range s.Cores {
-			cx := x0 + (i%cols)*(cw+8)
+			col := i % cols // the last column ends exactly at the right edge
+			cx := x0 + col*(dw+8)/cols
+			cw := (col+1)*(dw+8)/cols - 8 - col*(dw+8)/cols
 			cy := y + (i/cols)*(cellH+6)
 			if cy+cellH <= top || cy >= h {
 				continue
 			}
 			cr := rect{cx, cy, cw, cellH}
 			fillRound(cv, cr, rSm, T.Card)
-			strokeRound(cv, cr, rSm, T.Edge)
+			cardEdge(cv, cr, rSm)
 			vals, ver := p.coreSeries(i)
 			ser := []series{{vals: vals, ver: ver, color: heatColor(c), fill: true}}
 			plotSeries(cv, rect{cr.X + 4, cr.Y + 21, cr.W - 8, max(1, cr.H-25)}, ser,
@@ -527,17 +528,66 @@ func (p *perfPage) paint(cv *walk.Canvas, w, h int) {
 		y += gridH
 	}
 
-	// stats grid
-	cw := dw / statCols
-	for i, st := range stats {
-		sx := x0 + (i%statCols)*cw
-		sy := y + (i/statCols)*factStep
-		if sy+46 <= top || sy >= h {
+	p.paintFacts(cv, rect{x0, y, dw, statH - 4}, stats, statCols, top, h)
+}
+
+const (
+	factStep = 47
+	factPad  = 14
+)
+
+// fact is a label and its value; a wide one takes two columns.
+type fact struct {
+	name, value string
+	wide        bool
+}
+
+// factCell is the place of fact i in a grid of columns.
+type factCell struct{ row, col, span int }
+
+func factCells(facts []fact, cols int) (cells []factCell, rows int) {
+	col := 0
+	for _, f := range facts {
+		span := 1
+		if f.wide {
+			span = min(2, cols)
+		}
+		if col+span > cols {
+			rows, col = rows+1, 0
+		}
+		cells = append(cells, factCell{rows, col, span})
+		col += span
+	}
+	if len(facts) > 0 {
+		rows++
+	}
+	return cells, rows
+}
+
+// factsHeight is the height of the card that holds the facts in columns.
+func factsHeight(facts []fact, cols int) int {
+	_, rows := factCells(facts, cols)
+	return rows*factStep + 2*factPad - 9
+}
+
+// paintFacts shows label and value pairs in one card. Only what lies between
+// top and bottom is painted.
+func (p *perfPage) paintFacts(cv *walk.Canvas, r rect, facts []fact, cols, top, bottom int) {
+	if len(facts) == 0 || r.Y >= bottom || r.Y+r.H <= top {
+		return
+	}
+	fillRound(cv, r, rLg, T.Card)
+	cardEdge(cv, r, rLg)
+	cw := (r.W - 2*factPad) / cols
+	cells, _ := factCells(facts, cols)
+	for i, f := range facts {
+		x, y, w := r.X+factPad+cells[i].col*cw, r.Y+factPad+cells[i].row*factStep, cells[i].span*cw-10
+		if y+40 <= top || y >= bottom {
 			continue
 		}
-		drawText(cv, st[0], uiFont(9), T.Muted, rect{sx, sy, cw - 12, 16}, taLeft)
-		drawText(cv, st[1], uiFont(12), T.Text, rect{sx, sy + 20, cw - 12, 28}, taLeft)
-		v.addText(rect{sx, sy, cw - 12, 48}, st[0]+": "+st[1])
+		drawText(cv, f.name, uiFont(9), T.Muted, rect{x, y - 2, w, 16}, taLeft)
+		drawText(cv, f.value, uiSemibold(12), T.Text, rect{x, y + 14, w, 24}, taLeft)
+		p.v.addText(rect{x, y - 2, w, 40}, f.name+": "+f.value)
 	}
 }
 
@@ -591,7 +641,7 @@ func (p *perfPage) paintRail(cv *walk.Canvas, r rect, items []resItem, s *metric
 		ink := T.Disabled
 		if b.enabled {
 			ink = T.Text
-			fillRound(cv, button, rSm, T.CardHi)
+			fillRound(cv, button, rFull, T.High)
 			p.v.addItem(button, b.id, b.name, ctlButton, false)
 		}
 		drawText(cv, b.glyph, uiFont(10), ink, button, taCenter)
@@ -602,15 +652,20 @@ func (p *perfPage) paintRail(cv *walk.Canvas, r rect, items []resItem, s *metric
 // paintCard gives the reading its measured space before offering any room to a sparkline.
 func (p *perfPage) paintCard(cv *walk.Canvas, r rect, it resItem, index int, s *metrics.Snapshot) {
 	id := fmt.Sprintf("res:%d", index)
-	fill, border := T.Card, T.Edge
-	if index == p.sel {
-		fill, border = T.Tint, T.Tint
-	} else if p.v.hover == id {
-		fill = T.CardHi
+	selected := index == p.sel
+	fill, ink, muted, color, radius := T.Card, T.Text, T.Muted, resColor(it.kind), rLg
+	if selected {
+		// The chosen resource is the page's hero: primary container, all of its
+		// content in the matching ink.
+		fill, ink, muted, color, radius = T.Hero, T.OnHero, T.OnHero, T.OnHero, rXl
 	}
-	fillRound(cv, r, rMd, fill)
-	strokeRound(cv, r, rMd, border)
-	color := resColor(it.kind)
+	if p.v.hover == id {
+		fill = over(fill, ink, stateHover)
+	}
+	fillRound(cv, r, radius, fill)
+	if highContrast {
+		strokeRound(cv, r, radius, T.Edge)
+	}
 	value, sub, _ := p.headline(it, s)
 	if it.kind == resCPU {
 		sub = p.cpuCardSub(s)
@@ -619,9 +674,10 @@ func (p *perfPage) paintCard(cv *walk.Canvas, r rect, it resItem, index int, s *
 	if it.kind == resGPU && it.gpu >= 0 {
 		title = fmt.Sprintf("GPU %d", it.gpu)
 	}
-	p.v.addItem(r, id, fmt.Sprintf("%s: %s, %s", title, value, sub), ctlListItem, index == p.sel)
+	p.v.addItem(r, id, fmt.Sprintf("%s: %s, %s", title, value, sub), ctlListItem, selected)
+	p.v.ringRadius(radius)
 
-	x, lineW := r.X+12, r.W-22
+	x, lineW := r.X+16, r.W-30
 	headerH, valueH, valuePt := 19, 25, 15
 	if r.H >= 76 {
 		valueH, valuePt = 31, 19
@@ -634,19 +690,39 @@ func (p *perfPage) paintCard(cv *walk.Canvas, r rect, it resItem, index int, s *
 		font = uiFont(10)
 		valueW = textWidth(cv, value, font)
 	}
-	labelY := r.Y + max(0, min(7, (r.H-headerH-valueH)/2))
+	const subH = 17
+	block := headerH + valueH
+	if r.H >= block+subH+8 {
+		block += subH
+	}
+	labelY := r.Y + max(0, (r.H-block)/2)
 	valueY := labelY + headerH
-	fillRect(cv, rect{r.X + 1, labelY + 3, 3, headerH - 6}, color)
-	drawText(cv, title, uiSemibold(10), T.Text, rect{x, labelY, lineW, headerH}, taLeft)
+	dot := 0
+	if r.W >= 150 { // the resource's own colour, as in its graph
+		dot = 14
+		fillCircle(cv, x+4, labelY+headerH/2+1, 8, color)
+	}
+	drawText(cv, title, uiSemibold(10), ink, rect{x + dot, labelY, lineW - dot, headerH}, taLeft)
 	drawText(cv, value, font, color, rect{x, valueY, lineW, valueH}, taLeft)
-	if r.Y+r.H-valueY-valueH >= 17 {
-		drawText(cv, sub, uiFont(8), T.Muted, rect{x, valueY + valueH, lineW, 17}, taLeft)
+	if block > headerH+valueH {
+		drawText(cv, sub, uiFont(8), muted, rect{x, valueY + valueH, lineW, subH}, taLeft)
 	}
 	if r.W >= 190 && r.H >= 42 {
-		readingW := max(textWidth(cv, title, uiSemibold(10)), valueW) + 10
+		readingW := max(textWidth(cv, title, uiSemibold(10))+dot, valueW) + 10
 		if sparkW := min(90, lineW-readingW); sparkW >= 56 {
 			spark := rect{x + lineW - sparkW, labelY + 3, sparkW, headerH + valueH - 7}
-			plotSeries(cv, spark, p.seriesFor(it), graphStyle{bg: fill, max: p.fixedMax(it.kind), capacity: p.capacity(), lineW: 2})
+			curves := p.seriesFor(it)
+			if selected && !highContrast {
+				// one ink on the hero: the second curve is quieter
+				curves = append([]series(nil), curves...)
+				for i := range curves {
+					curves[i].color = T.OnHero
+					if i > 0 {
+						curves[i].color = blend(T.OnHero, fill, 0.6)
+					}
+				}
+			}
+			plotSeries(cv, spark, curves, graphStyle{bg: fill, max: p.fixedMax(it.kind), capacity: p.capacity(), lineW: 2})
 		}
 	}
 }
@@ -670,11 +746,11 @@ func (p *perfPage) beginDetail(cv *walk.Canvas, area rect, contentH int) (int, f
 	}
 	thumb := max(18, area.H*area.H/contentH)
 	thumbY := area.Y + (area.H-thumb)*p.detailScroll/p.detailMax
-	fillRound(cv, rect{area.X + area.W + 3, thumbY, 3, thumb}, 2, T.Muted)
+	fillRound(cv, rect{area.X + area.W + 4, thumbY, 4, thumb}, rFull, T.Stroke)
 	view := area.px()
 	saved := win.SaveDC(cv.HDC())
 	if saved != 0 {
-		win.IntersectClipRect(cv.HDC(), int32(view.X), int32(view.Y), int32(view.X+view.W), int32(view.Y+view.H))
+		win.IntersectClipRect(cv.HDC(), int32(view.X), int32(view.Y), int32(view.X+view.W+sc(1)), int32(view.Y+view.H)) // +1: edges rounded outwards
 	}
 	itemStart, hitStart := len(p.v.items), len(p.v.hits)
 	clip := func(r rect) rect {
@@ -706,20 +782,29 @@ func (p *perfPage) beginDetail(cv *walk.Canvas, area rect, contentH int) (int, f
 
 func (p *perfPage) paintHistory(cv *walk.Canvas, gr rect, cur resItem) {
 	kind := cur.kind
-	fillRound(cv, rect{gr.X - 1, gr.Y - 1, gr.W + 2, gr.H + 2}, rLg, T.Card)
-	inner := gr.inset(8)
+	fillRound(cv, gr, rLg, T.Card)
+	// The labels have rows of their own, clear of the curves; a low graph keeps
+	// only the lower one, where an idle curve would strike through the text.
+	const labelH = 16
+	inner := gr.inset(10)
+	inner.H -= labelH - 2
+	axisY := inner.Y + 2
+	if gr.H >= 150 {
+		axisY = inner.Y - 3
+		inner.Y, inner.H = inner.Y+labelH-2, inner.H-labelH+2
+	}
 	maxV := plotSeries(cv, inner, p.seriesFor(cur),
 		graphStyle{bg: T.Card, max: p.fixedMax(kind), capacity: p.capacity(), grid: true, lineW: 2})
-	strokeRound(cv, gr, rLg, T.Edge)
+	cardEdge(cv, gr, rLg)
 	p.hoverGraph, p.hoverGraphOn = inner, true
 	axis := "100%"
 	if kind == resDisk || kind == resNet {
 		axis = fmtRate(maxV)
 	}
-	drawText(cv, axis, uiFont(8), T.Muted, rect{inner.X + 6, inner.Y + 2, 120, 14}, taLeft)
+	drawText(cv, axis, uiFont(8), T.Muted, rect{inner.X + 2, axisY, 120, 14}, taLeft)
 	drawText(cv, p.oldestSampleLabel(), uiFont(8), T.Muted,
-		rect{inner.X + 6, inner.Y + inner.H - 16, 120, 14}, taLeft)
-	drawText(cv, "now", uiFont(8), T.Muted, rect{inner.X + inner.W - 60, inner.Y + inner.H - 16, 54, 14}, taRight)
+		rect{inner.X + 2, inner.Y + inner.H + 3, 120, 14}, taLeft)
+	drawText(cv, "now", uiFont(8), T.Muted, rect{inner.X + inner.W - 56, inner.Y + inner.H + 3, 54, 14}, taRight)
 
 	// hover readout: a hairline at the sample under the mouse and a small
 	// caption with its value and age, the way the classic Task Manager does.
@@ -733,32 +818,33 @@ func (p *perfPage) paintHistory(cv *walk.Canvas, gr rect, cur resItem) {
 		}
 		lw := min(inner.W-8, textWidth(cv, label, uiFont(9))+20)
 		ly := inner.Y + 6
-		if kind == resCPU {
-			ly = inner.Y + 36 // below the per-core chip, which owns the top-right corner
+		if kind == resCPU && !chipInHeader(gr.W) {
+			ly = inner.Y + 38 // below the per-core chip, which owns the top-right corner
 		}
-		br := rect{clampI(x-lw/2, inner.X+4, inner.X+inner.W-lw-4), ly, lw, 20}
-		fillRound(cv, br, rSm, blend(T.Text, T.Card, 0.15))
-		strokeRound(cv, br, rSm, T.Edge)
-		drawText(cv, label, uiFont(9), T.Text, br, taCenter)
+		br := rect{clampI(x-lw/2, inner.X+4, inner.X+inner.W-lw-4), ly, lw, 22}
+		fillRound(cv, br, rXs, T.Inverse)
+		cardEdge(cv, br, rXs)
+		drawText(cv, label, uiFont(9), T.OnInverse, br, taCenter)
 	}
 
 	// per-core toggle chip (CPU only)
-	if kind == resCPU {
-		cr := rect{gr.X + gr.W - 150, gr.Y + 8, 140, 26}
-		chip, chipInk := T.Sunken, T.Muted
-		if p.perCore {
-			chip, chipInk = T.Tint, T.AccentInk
-		}
-		if highContrast {
-			chipInk = T.Text
-		}
-		fillRound(cv, cr, rFull, chip)
-		if highContrast && !p.perCore {
-			strokeRound(cv, cr, rFull, T.Stroke)
-		}
-		drawText(cv, "Per-core view", uiSemibold(9), chipInk, cr, taCenter)
-		p.v.addItem(cr, "cores", "Per-core view", ctlCheckBox, p.perCore)
+	if kind == resCPU && !chipInHeader(gr.W) {
+		p.coreChip(cv, rect{gr.X + gr.W - 148, gr.Y + 10, 138, 28})
 	}
+}
+
+// chipInHeader reports whether the per-core chip fits beside the page title,
+// where it covers none of the graph.
+func chipInHeader(width int) bool { return width >= 380 }
+
+func (p *perfPage) coreChip(cv *walk.Canvas, r rect) {
+	ground := T.Card
+	if r.Y < 10 {
+		ground = T.Bg
+	}
+	filterChip(cv, r, "Per-core view", p.perCore, p.v.hover == "cores", ground)
+	p.v.addItem(r, "cores", "Per-core view", ctlCheckBox, p.perCore)
+	p.v.ringRadius(rMd)
 }
 
 func (p *perfPage) oldestSampleLabel() string {
@@ -818,9 +904,9 @@ func (p *perfPage) coreSeries(i int) ([]float64, uint64) {
 }
 
 // statsFor returns the label/value pairs shown under the graph.
-func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
-	var out [][2]string
-	add := func(k, v string) { out = append(out, [2]string{k, v}) }
+func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) []fact {
+	var out []fact
+	add := func(k, v string) { out = append(out, fact{name: k, value: v}) }
 	switch it.kind {
 	case resCPU:
 		topo := p.app.sensors.Topology()
@@ -842,10 +928,10 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 			add("CPU temperature", fmt.Sprintf("%.0f °C", t))
 		}
 		if !s.MemUnavailable {
-			add("Processes", fmt.Sprint(s.Mem.Processes))
+			add("Processes", commaInt(int64(s.Mem.Processes)))
 		}
 		if !s.MemUnavailable {
-			add("Threads", fmt.Sprint(s.Mem.Threads))
+			add("Threads", commaInt(int64(s.Mem.Threads)))
 			add("Handles", commaInt(int64(s.Mem.Handles)))
 		}
 		add("Up time", fmtDur(s.Uptime))
@@ -879,7 +965,7 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 		add("Non-paged pool", fmtBytes(s.Mem.KernelNonpaged))
 		add("Installed", fmtBytes(s.Mem.Total))
 		if !s.MemUnavailable {
-			add("Processes", fmt.Sprint(s.Mem.Processes))
+			add("Processes", commaInt(int64(s.Mem.Processes)))
 		}
 	case resGPU:
 		if s.GPU.OK {
@@ -907,7 +993,7 @@ func (p *perfPage) statsFor(it resItem, s *metrics.Snapshot) [][2]string {
 				if m := models[n]; m != "" {
 					name = m + " " + name
 				}
-				add(name, fmt.Sprintf("%.0f%% · R %s · W %s", d.Percent, readingRate(d.ReadBps, d.ReadUnavailable), readingRate(d.WriteBps, d.WriteUnavailable)))
+				out = append(out, fact{name, fmt.Sprintf("%.0f%% · R %s · W %s", d.Percent, readingRate(d.ReadBps, d.ReadUnavailable), readingRate(d.WriteBps, d.WriteUnavailable)), true})
 			}
 		}
 	case resNet:
@@ -941,6 +1027,8 @@ func (p *perfPage) cpuCardSub(s *metrics.Snapshot) string {
 	return strings.Join(parts, " · ")
 }
 
+const coreTileMin = 38 // height of the lowest per-core tile
+
 // perCoreCols is how many per-core tiles go across the detail pane: 4–8 by
 // width, and more (narrower) when the rows would not fit in room units.
 func perCoreCols(dw, cores, room int) int {
@@ -951,8 +1039,8 @@ func perCoreCols(dw, cores, room int) int {
 	case dw < 820:
 		cols = 6
 	}
-	// tiles may shrink to 26 units tall before more columns are added
-	for cols < 12 && cols < cores && ((cores+cols-1)/cols)*(26+8)+8 > room {
+	// tiles shrink to their least height before more columns are added
+	for cols < 12 && cols < cores && ((cores+cols-1)/cols)*(coreTileMin+6)+8 > room {
 		cols += 2
 	}
 	return min(cols, max(2, dw/88))

@@ -24,7 +24,7 @@ func TestSettingsKeyboardRevealsOffscreenControl(t *testing.T) {
 	p := newSettingsTab(&App{})
 	p.content, p.viewH = 1000, 400
 	p.v.w, p.v.h = 300, 400
-	p.v.hits = []hit{{rect{10, 20, 80, 30}, "first"}, {rect{10, 600, 80, 30}, "second"}}
+	p.v.hits = []hit{{r: rect{10, 20, 80, 30}, id: "first"}, {r: rect{10, 600, 80, 30}, id: "second"}}
 	pageKeyForTest(t, p, walk.KeyTab, 0)
 	pageKeyForTest(t, p, walk.KeyTab, 0)
 	if p.scroll <= 0 {

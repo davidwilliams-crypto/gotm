@@ -56,10 +56,10 @@ func TestProcessTickPaintCost(t *testing.T) {
 		pump := func(d time.Duration) {
 			until := time.Now().Add(d)
 			for time.Now().Before(until) {
-				var msg win.MSG
-				if win.PeekMessage(&msg, 0, 0, 0, win.PM_REMOVE) {
-					win.TranslateMessage(&msg)
-					win.DispatchMessage(&msg)
+				msg := &pumpMsg
+				if win.PeekMessage(msg, 0, 0, 0, win.PM_REMOVE) {
+					win.TranslateMessage(msg)
+					win.DispatchMessage(msg)
 				} else {
 					time.Sleep(time.Millisecond)
 				}
