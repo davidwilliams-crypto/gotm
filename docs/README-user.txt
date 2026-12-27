@@ -22,9 +22,11 @@ Portable:   unzip gotm-<version>-portable.zip anywhere and run gotm.exe.
 
 "Windows protected your PC"
 ---------------------------
-Local previews are unsigned. For a signed release, check the publisher under
-Properties > Digital Signatures and verify the SHA-256 against the kit manifest
-from a trusted source. Stop if the publisher or checksum is unexpected.
+gotm is not code-signed yet, so Microsoft Defender SmartScreen may warn the
+first time it runs on a computer. Check that the file's SHA-256 matches
+SHA256SUMS.txt on the GitHub release page, then choose "More info" > "Run
+anyway". Stop if the checksum differs. (For a downloaded zip you can also
+right-click it > Properties > Unblock before extracting.)
 
 Using it
 --------
