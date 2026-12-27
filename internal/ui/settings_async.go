@@ -71,6 +71,9 @@ func (a *App) applySavedSettings(saved config.Config) {
 	// Sorting is live and can change while an earlier disk write is in flight.
 	saved.SortKey, saved.SortDesc = a.cfg.SortKey, a.cfg.SortDesc
 	a.cfg = saved
+	if a.mw != nil && (previous.Theme != saved.Theme || previous.Accent != saved.Accent) {
+		a.retheme()
+	}
 	if a.sampler != nil {
 		if previous.RefreshMs != saved.RefreshMs {
 			a.sampler.SetInterval(saved.RefreshMs)

@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"sync"
 	"time"
 	"unsafe"
 
@@ -13,8 +14,9 @@ import (
 
 // hit is a clickable region registered while painting.
 type hit struct {
-	r  rect
-	id string
+	r    rect
+	id   string
+	ring corners // of its focus ring, in design units (none: rSm)
 }
 
 // canvasView is a double-buffered, fully owner-drawn widget. Because one paint
@@ -103,6 +105,8 @@ func (v *canvasView) paint(cv *walk.Canvas, _ walk.Rectangle) error {
 		gs = float64(d) / 96
 	}
 	v.w, v.h = int(float64(r.Width)/gs+0.999), int(float64(r.Height)/gs+0.999) // design units
+	edgeW, edgeH = r.Width, r.Height
+	defer func() { edgeW, edgeH = 0, 0 }()
 	v.hits = v.hits[:0]
 	v.items = v.items[:0]
 	fillRect(cv, rect{0, 0, v.w + 2, v.h + 2}, v.background())
@@ -117,7 +121,7 @@ func (v *canvasView) paint(cv *walk.Canvas, _ walk.Rectangle) error {
 		registerGraphOwner(v)
 	}
 	sweepGraphCaches(time.Now())
-	if v.keyboard && v.cw.Focused() && len(v.hits) > 0 {
+	if v.keyboard && v.cw.Focused() && focusCue() && len(v.hits) > 0 {
 		focused := v.hits[0]
 		for _, item := range v.hits {
 			if item.id == v.keyHit {
@@ -128,8 +132,11 @@ func (v *canvasView) paint(cv *walk.Canvas, _ walk.Rectangle) error {
 		v.keyHit = focused.id
 		r := focused.r
 		focusRect := rect{int(float64(r.X) / gs), int(float64(r.Y) / gs), int(float64(r.W) / gs), int(float64(r.H) / gs)}
-		strokeRound(cv, focusRect.inset(1), rSm, T.Focus)
-		strokeRound(cv, focusRect.inset(2), rSm-1, v.background())
+		ring := focused.ring
+		if ring == (corners{}) {
+			ring = allCorners(rSm)
+		}
+		strokeCorners(cv, focusRect, ring, 2, T.Focus)
 	}
 	if v.acc {
 		v.ensureUIA()
@@ -137,6 +144,21 @@ func (v *canvasView) paint(cv *walk.Canvas, _ walk.Rectangle) error {
 	}
 	return nil
 }
+
+// keyCues is set while the keyboard is what moves the focus.
+var keyCues bool
+
+// focusCue reports whether to draw the focus ring: while the keyboard is in
+// use, always in high contrast, and always when Windows is set to underline
+// access keys (Settings > Accessibility > Keyboard).
+func focusCue() bool { return keyCues || highContrast || systemCues() }
+
+var systemCues = sync.OnceValue(func() bool {
+	const spiGetKeyboardCues = 0x100A
+	var on int32
+	win.SystemParametersInfo(spiGetKeyboardCues, 0, unsafe.Pointer(&on), 0)
+	return on != 0
+})
 
 // canvasKey is the keyboard handling shared by accessible canvases without a
 // page handler of their own (the sidebar, the footer, the drive strip):
@@ -194,7 +216,16 @@ func (v *canvasView) moveKeyboard(direction int) (rect, bool) {
 }
 
 // addHit registers a clickable area for the current paint.
-func (v *canvasView) addHit(r rect, id string) { v.hits = append(v.hits, hit{r.px(), id}) }
+func (v *canvasView) addHit(r rect, id string) { v.hits = append(v.hits, hit{r: r.px(), id: id}) }
+
+// ringRadius gives the item registered last a focus ring with its own corners.
+func (v *canvasView) ringRadius(radius int) { v.ringCorners(allCorners(radius)) }
+
+func (v *canvasView) ringCorners(k corners) {
+	if n := len(v.hits); n > 0 {
+		v.hits[n-1].ring = k
+	}
+}
 
 func (v *canvasView) hitAt(x, y int) string {
 	for i := len(v.hits) - 1; i >= 0; i-- {
@@ -271,6 +302,7 @@ func (v *canvasView) declare(minW, minH, maxW, maxH, stretch int) decl.CustomWid
 // FocusedChanged, and click handlers invalidate what they change.
 func (v *canvasView) mouseDown(x, y int, b walk.MouseButton) {
 	v.mx, v.my, v.left = x, y, b == walk.LeftButton
+	keyCues = false
 	if !v.left {
 		if v.down != "" {
 			v.down = ""
@@ -354,14 +386,21 @@ type button struct {
 	accent  bool
 	toggle  bool
 	onClick func()
-	width   int
+	width   int // a fixed width; 0 fits the label (see toolbar.go)
 	tip     string
+	also    []string // other labels it can show
+	form    buttonForm
+	away    bool // hidden, so it takes no room in its row
 	// glyphRight puts the glyph after the text (a drop-down chevron).
 	glyphRight bool
+	// alone is such a button's icon where there is no room for its label.
+	alone string
+	// first and last mark the ends of a connected group; grouped its members.
+	grouped, first, last bool
 }
 
-func newButton(text, glyph string, width int, onClick func()) *button {
-	b := &button{text: text, glyph: glyph, enabled: true, onClick: onClick, width: width}
+func newButton(text, glyph string, onClick func()) *button {
+	b := &button{text: text, glyph: glyph, enabled: true, onClick: onClick}
 	b.v = newCanvasView(b.draw)
 	b.v.onClick = func(id string, _ walk.MouseButton) {
 		if b.enabled && b.onClick != nil {
@@ -372,13 +411,8 @@ func newButton(text, glyph string, width int, onClick func()) *button {
 }
 
 func (b *button) widget() decl.CustomWidget {
-	minWidth := b.width
-	if b.glyph != "" && !b.glyphRight {
-		minWidth = min(b.width, 42)
-	} else if b.glyphRight {
-		minWidth = min(b.width, 74)
-	}
-	w := b.v.declare(minWidth, 34, b.width, 34, 0)
+	width := b.size(b.form)
+	w := b.v.declare(width, commandH, width, commandH, 0)
 	w.Style = win.WS_TABSTOP
 	w.Enabled = b.enabled
 	w.Accessibility = decl.Accessibility{Name: b.accessibleName(), Description: b.tip, Role: decl.AccRolePushbutton, DefaultAction: "Press"}
@@ -450,88 +484,88 @@ func (b *button) accessibleName() string {
 	return name
 }
 
+// draw paints a Material 3 button. The default is a neutral tonal pill, an
+// accent button is the filled primary, a destructive one sits on the error
+// container, and a switched-on toggle is filled with secondary and squares its
+// corners. Hover and press lay the content colour over the container.
 func (b *button) draw(cv *walk.Canvas, w, h int) {
-	r := rect{1, 2, w - 2, h - 4}
-	// Meridian buttons: the default is a ghost (border-strong outline on the
-	// ground it sits on), an accent button is the filled primary, a switched-on
-	// toggle is the tinted secondary, and a destructive one sits on danger-tint.
-	ground := b.v.background()
-	fill, stroke, ink, ring := ground, T.Stroke, T.Text, T.Focus
-	pressed, hovered := b.v.down == "b" && (!b.v.left || b.v.hover == "b"), b.v.hover == "b"
-	switch {
-	case !b.enabled:
-		fill, stroke = T.Sunken, T.Line // a disabled control sits on surface-sunken
-		ink = blend(T.Muted, fill, 0.45)
-		if highContrast {
-			ink = T.Disabled // the system's own disabled-text colour
+	r := rect{0, 0, w, h}
+	if b.grouped {
+		groupItem(cv, r, b.text, b.active, b.v.hover == "b" || b.v.down == "b", b.first, b.last)
+		if b.v.cw != nil && b.v.cw.Focused() && focusCue() {
+			ink := T.Text
+			if b.active {
+				ink = T.OnSecond
+				if highContrast {
+					ink = T.OnAccent
+				}
+			}
+			strokeCorners(cv, r.inset(2), groupCorners(b.active, b.first, b.last), 2, ink)
 		}
-	case highContrast:
-		if b.active || b.accent || pressed || hovered {
-			fill, ink, ring = T.Accent, T.OnAccent, T.OnAccent
-		}
-		stroke = T.Text
-	case b.danger:
-		ink, fill = T.Bad, T.BadTint
-		if pressed {
-			fill = blend(T.Bad, T.BadTint, 0.24)
-		} else if hovered {
-			fill = blend(T.Bad, T.BadTint, 0.12)
-		}
-		stroke = fill
-	case b.accent:
-		fill, ink, ring = T.Accent, T.OnAccent, T.OnAccent
-		if pressed || hovered {
-			fill = T.AccentHover
-		}
-		stroke = fill
-	case b.active:
-		fill, ink = T.Tint, T.AccentInk
-		if pressed {
-			fill, ink = blend(T.Accent, T.Tint, 0.28), T.Text
-		} else if hovered {
-			fill, ink = blend(T.Accent, T.Tint, 0.14), T.Text
-		}
-		stroke = fill
-	case pressed:
-		fill = T.Tint
-	case hovered:
-		fill = T.CardHi
+		b.v.addHit(rect{0, 0, w, h}, "b")
+		return
 	}
-	fillRound(cv, r, rSm, fill)
-	strokeRound(cv, r, rSm, stroke)
-	if b.enabled && b.v.cw != nil && b.v.cw.Focused() {
-		strokeRound(cv, r.inset(2), rSm-2, ring)
+	ground := b.v.background()
+	fill, ink, radius := T.High, T.Text, rFull
+	pressed, hovered := b.v.down == "b" && (!b.v.left || b.v.hover == "b"), b.v.hover == "b"
+	stroke := fill
+	switch {
+	case highContrast:
+		fill, stroke = ground, T.Text
+		if !b.enabled {
+			ink, stroke = T.Disabled, T.Disabled // the system's own disabled-text colour
+		} else if b.active || b.accent || pressed || hovered {
+			fill, ink = T.Accent, T.OnAccent
+		}
+	case !b.enabled:
+		fill, ink = blend(T.Text, ground, 0.06), blend(T.Text, ground, 0.38)
+	case b.danger:
+		fill, ink = T.BadTint, T.OnBadTint
+	case b.accent:
+		fill, ink = T.Accent, T.OnAccent
+	case b.active:
+		fill, ink = T.Second, T.OnSecond
+	}
+	if b.active {
+		radius = rMd
+	}
+	if b.enabled && !highContrast {
+		if pressed {
+			fill, radius = over(fill, ink, statePress+stateHover), rSm
+		} else if hovered {
+			fill = over(fill, ink, stateHover)
+		}
+	}
+	fillRound(cv, r, radius, fill)
+	if highContrast {
+		strokeRound(cv, r, radius, stroke)
+	}
+	if b.enabled && b.v.cw != nil && b.v.cw.Focused() && focusCue() {
+		strokeThick(cv, r.inset(2), max(radius-2, 0), 2, ink)
 	}
 	if b.enabled {
 		b.v.addHit(rect{0, 0, w, h}, "b")
 	}
-	if pressed {
-		r.Y++ // a tactile cue also when Windows controls both colours
+	if pressed && highContrast {
+		r.Y++ // a tactile cue when Windows controls both colours
 	}
-	font := uiSemibold(10) // body-strong: every button label
-	if b.glyphRight {
-		drawText(cv, b.text, font, ink, rect{8, r.Y, w - 30, r.H}, taLeft)
-		drawText(cv, b.glyph, iconFont(8), ink, rect{w - 23, r.Y, 16, r.H}, taCenter)
-		return
-	}
-	if b.glyph == "" {
-		drawText(cv, b.text, font, ink, r.inset(2), taCenter)
-		return
-	}
-	if b.text == "" {
-		drawText(cv, b.glyph, iconFont(11), ink, r, taCenter)
-		return
-	}
-	labelWidth := textWidth(cv, b.text, font)
+	font := uiSemibold(10) // label large
+	icon := b.glyph != "" && (b.form != formLabel || b.text == "")
 	switch {
-	case w < labelWidth+12:
+	case b.glyphRight && b.form == formIcon && b.alone != "":
+		drawText(cv, b.alone, iconFont(11), ink, r, taCenter)
+	case b.glyphRight:
+		drawText(cv, b.text, font, ink, rect{16, r.Y, w - 42, r.H}, taLeft)
+		drawText(cv, b.glyph, iconFont(8), ink, rect{w - 28, r.Y, 16, r.H}, taCenter)
+	case icon && (b.form == formIcon || b.text == ""):
 		drawText(cv, b.glyph, iconFont(11), ink, r, taCenter)
-	case w < labelWidth+36:
-		drawText(cv, b.text, font, ink, r, taCenter)
+	case icon:
+		label := min(textWidth(cv, b.text, font), w-24-2*8)
+		x := (w-label-24)/2 - 1
+		drawText(cv, b.glyph, iconFont(11), ink, rect{x, r.Y + 1, 18, r.H}, taCenter)
+		drawText(cv, b.text, font, ink, rect{x + 24, r.Y, label + 2, r.H}, taLeft)
 	default:
-		x := (w - labelWidth - 22) / 2
-		drawText(cv, b.glyph, iconFont(10), ink, rect{x, r.Y, 17, r.H}, taCenter)
-		drawText(cv, b.text, font, ink, rect{x + 22, r.Y, w - x - 25, r.H}, taLeft)
+		drawText(cv, b.text, font, ink, r.inset(2), taCenter)
 	}
 }
 
@@ -539,7 +573,8 @@ func (b *button) draw(cv *walk.Canvas, w, h int) {
 type menuItem struct {
 	text    string
 	checked bool
-	do      func()
+	off     bool   // shown but not available
+	do      func() // nil: a separator
 }
 
 // popupMenu shows items as a menu just below widget w. Walk only exposes menus
@@ -554,7 +589,12 @@ func popupMenu(w walk.Widget, items []menuItem) {
 		return
 	}
 	for _, it := range items {
+		if it.do == nil {
+			_ = m.Actions().Add(walk.NewSeparatorAction())
+			continue
+		}
 		a := walk.NewAction()
+		_ = a.SetEnabled(!it.off)
 		_ = a.SetText(it.text)
 		_ = a.SetChecked(it.checked)
 		do := it.do

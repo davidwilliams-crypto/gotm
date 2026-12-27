@@ -65,7 +65,7 @@ func saveAppDiagnostic(t Target, dir string) (string, error) {
 	}
 	defer dumpLock.Unlock()
 	if IsElevated() {
-		return "", errors.New("open GOTM without administrator privileges to save a diagnostic minidump")
+		return "", errors.New("open gotm without administrator privileges to save a diagnostic minidump")
 	}
 	h, err := openTarget(t, windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, "diagnose", false)
 	if err != nil {

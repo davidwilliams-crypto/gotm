@@ -106,7 +106,7 @@ func TestNewTaskArgumentsAndWindowControls(t *testing.T) {
 	}
 	a := &App{snap: &metrics.Snapshot{T: 1}}
 	p := newProcsTab(a)
-	p.bFreeze = newButton("Freeze", "", 90, nil)
+	p.bFreeze = newButton("Freeze", "", nil)
 	p.toggleFreeze()
 	a.snap = &metrics.Snapshot{T: 2}
 	if p.snapshot().T != 1 {

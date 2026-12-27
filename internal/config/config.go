@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 )
 
@@ -42,6 +43,8 @@ type Config struct {
 	WindowW        int      `json:"windowW"`
 	WindowH        int      `json:"windowH"`
 	LastPage       string   `json:"lastPage,omitempty"` // reopened at the next launch
+	Theme          string   `json:"theme,omitempty"`    // dark, light or system
+	Accent         string   `json:"accent,omitempty"`   // seed colour as #rrggbb; empty is gotm's own blue
 }
 
 // Default returns the settings used when no file exists yet.
@@ -59,6 +62,7 @@ func Default() Config {
 			{Metric: "disk", Above: 90, ForSeconds: 15},
 			{Metric: "gpu", Above: 90, ForSeconds: 15},
 		},
+		Theme:   "dark",
 		WindowW: 1400,
 		WindowH: 800,
 	}
@@ -214,6 +218,12 @@ func sanitize(c Config) Config {
 		alerts = append(alerts, d.Alerts[2:]...)
 	}
 	c.Alerts = alerts
+	if c.Theme != "dark" && c.Theme != "light" && c.Theme != "system" {
+		c.Theme = d.Theme
+	}
+	if _, ok := c.AccentRGB(); !ok {
+		c.Accent = ""
+	}
 	if c.WindowW < 640 || c.WindowW > 8000 {
 		c.WindowW = d.WindowW
 	}
@@ -224,6 +234,15 @@ func sanitize(c Config) Config {
 		c.GroupByName = false // alternative layouts; tree wins
 	}
 	return c
+}
+
+// AccentRGB is the chosen seed colour as 0xRRGGBB; ok is false when there is none.
+func (c Config) AccentRGB() (rgb uint32, ok bool) {
+	if len(c.Accent) != 7 || c.Accent[0] != '#' {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(c.Accent[1:], 16, 32)
+	return uint32(v), err == nil
 }
 
 func containsName(cols []string) bool {

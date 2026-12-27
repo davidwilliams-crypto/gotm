@@ -31,7 +31,7 @@ func TestRecorderPlotUsesSampleTimes(t *testing.T) {
 		r.AddMark("marker", base+15_000)
 		p := newRecorderPage(&App{rec: r, snap: &metrics.Snapshot{T: base + 60_000}})
 		p.live, p.selT = false, base+45_000
-		bmp, err := walk.NewBitmapForDPI(walk.Size{Width: 648, Height: 700}, 96)
+		bmp, err := walk.NewBitmapForDPI(walk.Size{Width: 624, Height: 700}, 96)
 		if err != nil {
 			panic(err)
 		}
@@ -40,38 +40,38 @@ func TestRecorderPlotUsesSampleTimes(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		p.paint(cv, 648, 700) // chart: x=24..624, y=56..366; one second = 10 px
+		p.paint(cv, 624, 700) // chart: x=12..612, y=56..366; one second = 10 px
 		cv.Dispose()
 		im, err := bmp.ToImage()
 		if err != nil {
 			panic(err)
 		}
-		for _, point := range []struct{ x, y int }{{25, 119}, {74, 304}, {124, 119}, {324, 304}, {424, 119}, {623, 304}} {
+		for _, point := range []struct{ x, y int }{{13, 119}, {62, 304}, {112, 119}, {312, 304}, {412, 119}, {611, 304}} {
 			if !hasColorNear(im, point.x, point.y, T.CPU, 3) {
 				t.Errorf("CPU curve missing at timestamp position (%d,%d)", point.x, point.y)
 			}
 		}
-		if !hasColorNear(im, 174, 200, T.Warn, 0) {
-			t.Error("15-second marker is not at x=174")
+		if !hasColorNear(im, 162, 200, T.Warn, 0) {
+			t.Error("15-second marker is not at x=162")
 		}
-		if !hasColorNear(im, 474, 200, T.Text, 0) {
-			t.Error("45-second selection cursor is not at x=474")
+		if !hasColorNear(im, 462, 200, T.Text, 0) {
+			t.Error("45-second selection cursor is not at x=462")
 		}
 		// The area fill under the CPU line must actually paint: below the 20 %
-		// valley at (74,304), down to the plot floor at y=366, only the blended
+		// valley at (62,304), down to the plot floor at y=366, only the blended
 		// fill color is drawn (a regression once clamped the fill's column
 		// loop out of existence while the line kept drawing).
 		fillC := blend(T.CPU, T.Card, 0.22)
 		for _, y := range []int{310, 335, 360} {
-			if !hasColorNear(im, 74, y, fillC, 0) {
-				t.Errorf("area fill missing below the CPU line at (74,%d)", y)
+			if !hasColorNear(im, 62, y, fillC, 0) {
+				t.Errorf("area fill missing below the CPU line at (62,%d)", y)
 			}
 		}
-		p.view.w, p.view.h = 648, 700
+		p.view.w, p.view.h = 624, 700
 		for _, pick := range []struct {
 			x    int
 			want int64
-		}{{0, base}, {24, base}, {74, base + 5000}, {124, base + 10_000}, {324, base + 30_000}, {624, base + 60_000}, {648, base + 60_000}} {
+		}{{0, base}, {12, base}, {62, base + 5000}, {112, base + 10_000}, {312, base + 30_000}, {612, base + 60_000}, {624, base + 60_000}} {
 			p.pick(pick.x, 200)
 			if p.selT != pick.want || p.live {
 				t.Errorf("scrub x=%d: time=%d live=%v, want %d", pick.x, p.selT, p.live, pick.want)

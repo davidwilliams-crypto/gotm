@@ -184,9 +184,9 @@ func (m *procModel) text(row, col int) string {
 		glyph := "   "
 		switch {
 		case r.Collapsed:
-			glyph = "▶ "
+			glyph = "▸ "
 		case r.HasKids:
-			glyph = "▼ "
+			glyph = "▾ "
 		}
 		s = glyph + s // the row itself is indented natively (indentRows)
 		if r.Collapsed {
@@ -348,8 +348,10 @@ func (m *procModel) rowID(row int) uint64 {
 type procsTab struct {
 	sessionFilter string
 	allUsers      *button
+	viewRow       []*button // beside the search bar
+	taskRow       []*button // acting on the selection
 	frozen        *metrics.Snapshot
-	bFreeze, bPin *button
+	bFreeze       *button
 	app           *App
 	model         *procModel
 	tv            *walk.TableView
@@ -358,9 +360,9 @@ type procsTab struct {
 	filter *walk.LineEdit
 	count  *walk.Label
 
-	bKill, bTree, bAff, bSusp, bRes, bLoc *button
-	bPrio                                 *button
-	bExpand, bFold, bTreeView, bGroup     *button
+	bKill, bTree, bSusp, bRes, bMore *button
+	bPrio                            *button
+	bTreeView, bGroup                *button
 
 	collapsed map[uint32]bool
 	selKey    string // key of the selected row ("" = none)
@@ -399,46 +401,39 @@ func (t *procsTab) build() decl.Widget {
 		}
 		cols[i] = decl.TableViewColumn{Name: c.key, Title: c.title, Width: c.width, Alignment: al, Hidden: !want[c.key]}
 	}
-	t.bKill = newButton("End task", "", 96, t.endTask)
+	t.bKill = newButton("End task", "", t.endTask)
 	t.bKill.tip = "End the selected process (Delete)"
 	t.bKill.danger = true
-	t.bTree = newButton("End tree", "", 96, t.endTree)
+	t.bTree = newButton("End tree", "", t.endTree)
 	t.bTree.tip = "End the selected process and everything it started"
 	t.bTree.danger = true
-	t.bSusp = newButton("Suspend", "", 96, t.suspend)
+	t.bSusp = newButton("Suspend", "", t.suspend)
 	t.bSusp.tip = "Pause every thread of the selected process"
-	t.bRes = newButton("Resume", "", 94, func() { t.eachPID("Resume", metrics.Resume) })
-	t.bAff = newButton("", "", 42, t.affinity)
-	t.bAff.tip = "CPU affinity…"
-	t.bLoc = newButton("", "", 42, t.locate)
-	t.bLoc.tip = "Open file location"
-	t.bPrio = newButton("Priority", "", 104, t.priorityMenu)
-	t.bPrio.glyphRight = true
+	t.bRes = newButton("Resume", "", func() { t.eachPID("Resume", metrics.Resume) })
+	t.bPrio = newButton("Priority", "", t.priorityMenu)
+	t.bPrio.glyphRight, t.bPrio.alone = true, "\uE8CB"
+	t.bPrio.also = []string{"Above normal", "Below normal"}
 	t.bPrio.tip = "Change the selected process's priority"
-	t.bTreeView = newButton("Tree", "", 80, func() { t.app.toggleProcessLayout(true) })
+	t.bTreeView = newButton("Tree", "", func() { t.app.toggleProcessLayout(true) })
 	t.bTreeView.tip = "Show processes under the process that started them"
 	t.bTreeView.toggle = true
-	t.bGroup = newButton("Group", "", 90, func() { t.app.toggleProcessLayout(false) })
+	t.bGroup = newButton("Group", "", func() { t.app.toggleProcessLayout(false) })
 	t.bGroup.tip = "Combine processes with the same name"
 	t.bGroup.toggle = true
-	t.bExpand = newButton("Expand all", "\uE70D", 104, t.expandAll)
-	t.bFold = newButton("Collapse all", "\uE70E", 112, t.collapseAll)
 
-	t.bFreeze = newButton("Freeze", "\uE769", 90, t.toggleFreeze)
+	t.bFreeze = newButton("Freeze", "\uE769", t.toggleFreeze)
 	t.bFreeze.toggle = true
+	t.bFreeze.also = []string{"Unfreeze"}
 	t.bFreeze.tip = "Freeze or resume the process list (F6). Alerts and recording continue."
-	t.bPin = newButton("On top", "\uE718", 90, t.togglePin)
-	t.bPin.toggle = true
-	t.bPin.active = t.app.pinned
-	t.bPin.tip = "Always on top (Ctrl+T)"
-	run := newButton("New task", "\uE710", 104, func() { newTask(t.app.mw) })
+	run := newButton("New task", "\uE710", func() { newTask(t.app.mw) })
 	run.tip = "Run new task (Ctrl+N)"
-	shell := newButton("Restart Explorer", "\uE72C", 145, func() { restartDesktop(t.app.mw) })
-	shell.tip = "Restart Windows Explorer (Ctrl+Shift+R)"
-	t.allUsers = newButton("All users", "\uE716", 100, func() { t.sessionFilter = ""; t.refresh() })
+	run.accent = true
+	t.allUsers = newButton("All users", "\uE716", func() { t.sessionFilter = ""; t.refresh() })
 	t.allUsers.tip = "Clear the session filter"
-	filterBar := tableFilter(&t.filter, processFilterCue, "Search processes", t.refresh)
-	filterBar = append(filterBar, decl.HSpacer{}, t.bExpand.widget(), t.bFold.widget(), t.bTreeView.widget(), t.bGroup.widget())
+	t.bMore = newButton("", "\uE712", t.moreMenu)
+	t.bMore.tip = "More actions"
+	t.viewRow = []*button{t.allUsers, t.bTreeView, t.bGroup, run}
+	t.taskRow = []*button{t.bKill, t.bTree, t.bSusp, t.bRes, t.bPrio, t.bFreeze, t.bMore}
 
 	return decl.Composite{
 		AssignTo:      &t.root,
@@ -452,15 +447,11 @@ func (t *procsTab) build() decl.Widget {
 				Background:    decl.SolidColorBrush{Color: T.Bg},
 				Layout:        decl.VBox{Margins: padBody, Spacing: 10},
 				Children: []decl.Widget{
-					commandRow([]decl.Widget{
-						t.bKill.widget(), t.bTree.widget(), t.bSusp.widget(), t.bRes.widget(),
-						t.bAff.widget(), t.bLoc.widget(),
-						t.bPrio.widget(),
-						decl.HSpacer{},
-					}),
-					commandRow([]decl.Widget{run.widget(), shell.widget(), t.bFreeze.widget(), t.bPin.widget(), t.allUsers.widget(), decl.HSpacer{}}),
-					commandRow(filterBar),
-					decl.TableView{
+					commandRow(append([]decl.Widget{searchBar(&t.filter, "Search processes", t.refresh), decl.HSpacer{}},
+						buttonWidgets(t.viewRow)...)),
+					commandRow(append(buttonWidgets(t.taskRow[:5]),
+						append([]decl.Widget{decl.HSpacer{}}, buttonWidgets(t.taskRow[5:])...)...)),
+					tableCard(decl.TableView{
 						AssignTo:              &t.tv,
 						StretchFactor:         bodyStretch,
 						Model:                 t.model,
@@ -470,13 +461,29 @@ func (t *procsTab) build() decl.Widget {
 						OnItemActivated:       t.activateRow,
 						OnKeyDown:             t.onKeyDown,
 						OnCurrentIndexChanged: t.onSelectionChanged,
-					},
+					}),
 					decl.Label{AssignTo: &t.count, TextColor: T.Muted, EllipsisMode: decl.EllipsisEnd},
 				},
 			},
-			t.app.foots[pgProcesses].declare(0, 32, 0, 32, 0),
+			t.app.foots[pgProcesses].declare(0, footHeight, 0, footHeight, 0),
 		},
 	}
+}
+
+// moreMenu holds the commands that are used less often than the toolbar's own.
+func (t *procsTab) moreMenu() {
+	r := t.selected()
+	tree := t.app.cfg.TreeView
+	popupMenu(t.bMore.v.cw, []menuItem{
+		{text: "Expand all branches", off: !tree, do: t.expandAll},
+		{text: "Collapse all branches", off: !tree, do: t.collapseAll},
+		{},
+		{text: "Open file location", off: r == nil || r.Path == "", do: t.locate},
+		{text: "Set affinity…", off: t.bKill == nil || !t.bKill.enabled || r == nil || r.Count != 1, do: t.affinity},
+		{},
+		{text: "Always on top\tCtrl+T", checked: t.app.pinned, do: t.togglePin},
+		{text: "Restart Windows Explorer\tCtrl+Shift+R", do: func() { restartDesktop(t.app.mw) }},
+	})
 }
 
 func (t *procsTab) contextMenu() []decl.MenuItem {
@@ -507,9 +514,16 @@ func (t *procsTab) init() {
 	t.tv.SetRestoringCurrentItemOnReset(false) // selection is restored by refresh()
 	styleTable(t.tv)
 	nameTable(t.tv, "Processes table")
-	searchCue(t.filter, processFilterCue+"  (Ctrl+F)", t.tv)
-	t.bExpand.v.cw.SetVisible(false) // only shown in tree layout; keeps the minimum width small
-	t.bFold.v.cw.SetVisible(false)
+	emptyOf[t.tv.Handle()] = func() emptyNote {
+		if q := strings.TrimSpace(t.filter.Text()); q != "" {
+			return noMatches(q)
+		}
+		return emptyNote{}
+	}
+	searchCue(t.filter, processFilterCue+searchKey, t.tv)
+	t.allUsers.v.cw.SetVisible(false)
+	t.allUsers.away = true
+	t.fitToolbar(t.app.bodyWidth())
 	t.applyColumns()
 	indentRows(t.tv, func(row int) int {
 		if t.model.layout == metrics.LayoutTree && row >= 0 && row < len(t.model.rows) {
@@ -563,9 +577,6 @@ func (t *procsTab) showSession(id string) {
 func (t *procsTab) togglePin() {
 	if pinWindow(t.app.mw, !t.app.pinned) {
 		t.app.pinned = !t.app.pinned
-		if t.bPin != nil {
-			t.bPin.set(true, t.app.pinned)
-		}
 	}
 }
 
@@ -669,6 +680,11 @@ func (t *procsTab) refresh() {
 	}
 	if t.allUsers != nil {
 		t.allUsers.set(t.sessionFilter != "", false)
+		if cw := t.allUsers.v.cw; cw != nil && cw.Visible() != t.allUsers.enabled {
+			cw.SetVisible(t.allUsers.enabled) // only there while Users narrowed the list
+			t.allUsers.away = !t.allUsers.enabled
+			t.fitToolbar(t.app.bodyWidth())
+		}
 	}
 	rows := t.builder.Build(procs, metrics.View{
 		Layout: m.layout, Filter: t.filter.Text(), HideIdle: t.app.cfg.HideSystemIdle,
@@ -686,7 +702,7 @@ func (t *procsTab) refresh() {
 	txt := strconv.Itoa(len(rows)) + " " + unit
 	if len(rows) == 0 {
 		if q := strings.TrimSpace(t.filter.Text()); q != "" {
-			txt = fmt.Sprintf("No processes match “%s” — Esc clears the search", q)
+			txt = fmt.Sprintf("No processes match “%s”", q)
 		}
 	}
 	if s.ProcessesUnavailable {
@@ -707,6 +723,18 @@ func (t *procsTab) refresh() {
 		t.lastCount = txt
 		_ = t.count.SetText(txt)
 	}
+}
+
+// fitToolbar gives both command rows the richest form that fits a page body of
+// the given width.
+func (t *procsTab) fitToolbar(width int) {
+	if width <= 0 {
+		return
+	}
+	beside := width - searchRoom - 2*commandGap
+	form := max(formFor(t.viewRow, beside), formFor(t.taskRow, width-2*commandGap))
+	setForm(t.viewRow, form, beside)
+	setForm(t.taskRow, form, width)
 }
 
 // prefill builds the first rows while a newly constructed page is still
@@ -798,16 +826,9 @@ func (t *procsTab) updateControls() {
 	}
 	t.bKill.set(canAct, false)
 	t.bTree.set(single && canAct, false)
-	t.bAff.set(single && canAct, false)
 	t.bSusp.set(canAct, false)
 	t.bRes.set(canAct, false)
-	t.bLoc.set(r != nil && r.Path != "", false)
 	t.bPrio.set(single && canAct, false)
-	tree := t.app.cfg.TreeView
-	if t.bExpand.v.cw != nil && t.bExpand.v.cw.Visible() != tree {
-		t.bExpand.v.cw.SetVisible(tree)
-		t.bFold.v.cw.SetVisible(tree)
-	}
 	if single {
 		t.bPrio.setText(prioLabel(r.Prio))
 	} else {
@@ -962,11 +983,11 @@ func (t *procsTab) eachPIDOf(r *metrics.Row, title string, fn func(metrics.Targe
 	}
 	for _, tg := range targets {
 		if err := fn(tg); err != nil {
-			errs = append(errs, err.Error())
+			errs = append(errs, sentence(err.Error()))
 		}
 	}
 	if len(errs) > 0 {
-		walk.MsgBox(t.app.mw, title, strings.Join(dedupe(errs), "\n"), walk.MsgBoxIconWarning)
+		message(t.app.mw, title, strings.Join(dedupe(errs), "\n"), walk.MsgBoxIconWarning)
 	}
 }
 

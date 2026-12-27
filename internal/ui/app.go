@@ -131,6 +131,24 @@ const (
 	pgCount
 )
 
+// pageTitles are the names in the sidebar and at the top of each page.
+var pageTitles = [pgCount]string{
+	pgPerformance: "Performance",
+	pgProcesses:   "Processes",
+	pgStartup:     "Startup apps",
+	pgServices:    "Services",
+	pgPower:       "Power & frequency",
+	pgRecorder:    "Flight recorder",
+	pgConnections: "Connections",
+	pgApps:        "Installed apps",
+	pgDrivers:     "Drivers",
+	pgDisk:        "Disk space",
+	pgUsers:       "Users",
+	pgHistory:     "App history",
+	pgDiagnostics: "Diagnostics",
+	pgSettings:    "Settings",
+}
+
 // PageIDs maps command-line names to page indexes.
 var PageIDs = map[string]int{
 	"performance": pgPerformance, "processes": pgProcesses, "startup": pgStartup, "services": pgServices,
@@ -151,7 +169,8 @@ func Run(version string, store *config.Store, sampler *metrics.Sampler) error {
 	// The UI thread is a COM single-threaded apartment: UI Automation (uia.go)
 	// marshals screen-reader calls to it, and Walk's own annotations need it.
 	_ = windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED)
-	applyTheme() // gotm's dark palette, or the system colours in high-contrast mode
+	useAppearance(store.Get())
+	applyTheme() // the Material scheme, or the system colours in high-contrast mode
 	stallPhase("theme applied")
 	a := &App{
 		version: version, store: store, cfg: store.Get(), sampler: sampler,
@@ -176,20 +195,20 @@ func Run(version string, store *config.Store, sampler *metrics.Sampler) error {
 	a.settings = newSettingsTab(a)
 	perf := newPerfPage(a)
 	a.pages = make([]*pageDef, pgCount)
-	a.pages[pgPerformance] = &pageDef{id: "performance", title: "Performance", subtitle: "Select a resource to inspect its activity and history.", glyph: "", impl: perf}
-	a.pages[pgProcesses] = &pageDef{id: "processes", title: "Processes", subtitle: "Find a process, inspect its resource use or end a task.", glyph: "", impl: a.procs}
-	a.pages[pgStartup] = &pageDef{id: "startup", title: "Startup apps", subtitle: "Choose which apps launch at sign-in.", glyph: "", impl: newStartupTab(a)}
-	a.pages[pgServices] = &pageDef{id: "services", title: "Services", subtitle: "Inspect service status, start type and available actions.", glyph: "", impl: newServicesTab(a)}
-	a.pages[pgPower] = &pageDef{id: "power", title: "Power & Freq", subtitle: "Inspect sensor readings, temperatures and recorded extremes.", glyph: "", pro: true, impl: newPowerPage(a)}
-	a.pages[pgRecorder] = &pageDef{id: "recorder", title: "Flight Recorder", subtitle: "Record activity and select a moment to investigate a spike.", glyph: "", pro: true, impl: newRecorderPage(a)}
-	a.pages[pgConnections] = &pageDef{id: "connections", title: "Connections", subtitle: "Trace a TCP or UDP endpoint to its process.", glyph: "", pro: true, impl: newConnsPage(a)}
-	a.pages[pgApps] = &pageDef{id: "apps", title: "Installed Apps", subtitle: "Find installed software and open its installation folder.", glyph: "", pro: true, impl: newAppsPage(a)}
-	a.pages[pgDrivers] = &pageDef{id: "drivers", title: "Drivers", subtitle: "Inspect driver status, publisher and version.", glyph: "", pro: true, impl: newDriversPage(a)}
-	a.pages[pgDisk] = &pageDef{id: "disk", title: "Disk Space", subtitle: "Scan a folder to find its largest files and subfolders.", glyph: "", pro: true, impl: newDiskPage(a)}
-	a.pages[pgUsers] = &pageDef{id: "users", title: "Users", subtitle: "Inspect resource use by Windows session.", glyph: "\uE716", impl: newUsersTab(a)}
-	a.pages[pgHistory] = &pageDef{id: "history", title: "App history", subtitle: "Cumulative CPU time, I/O and network bytes by application.", glyph: "\uE81C", pro: true, impl: newHistoryTab(a)}
-	a.pages[pgDiagnostics] = &pageDef{id: "diagnostics", title: "Diagnostics", subtitle: "Inspect unresponsive windows and recent crashes.", glyph: "\uE946", pro: true, impl: newDiagnosticsTab(a)}
-	a.pages[pgSettings] = &pageDef{id: "settings", title: "Settings", subtitle: fmt.Sprintf("gotm %s", version), glyph: "", impl: a.settings}
+	a.pages[pgPerformance] = &pageDef{id: "performance", title: pageTitles[pgPerformance], subtitle: "Select a resource to inspect its activity and history.", glyph: "", impl: perf}
+	a.pages[pgProcesses] = &pageDef{id: "processes", title: pageTitles[pgProcesses], subtitle: "Find a process, inspect its resource use or end a task.", glyph: "", impl: a.procs}
+	a.pages[pgStartup] = &pageDef{id: "startup", title: pageTitles[pgStartup], subtitle: "Choose which apps launch at sign-in.", glyph: "", impl: newStartupTab(a)}
+	a.pages[pgServices] = &pageDef{id: "services", title: pageTitles[pgServices], subtitle: "Inspect service status, start type and available actions.", glyph: "", impl: newServicesTab(a)}
+	a.pages[pgPower] = &pageDef{id: "power", title: pageTitles[pgPower], subtitle: "Inspect sensor readings, temperatures and recorded extremes.", glyph: "", pro: true, impl: newPowerPage(a)}
+	a.pages[pgRecorder] = &pageDef{id: "recorder", title: pageTitles[pgRecorder], subtitle: "Record activity and select a moment to investigate a spike.", glyph: "", pro: true, impl: newRecorderPage(a)}
+	a.pages[pgConnections] = &pageDef{id: "connections", title: pageTitles[pgConnections], subtitle: "Trace a TCP or UDP endpoint to its process.", glyph: "", pro: true, impl: newConnsPage(a)}
+	a.pages[pgApps] = &pageDef{id: "apps", title: pageTitles[pgApps], subtitle: "Find installed software and open its installation folder.", glyph: "", pro: true, impl: newAppsPage(a)}
+	a.pages[pgDrivers] = &pageDef{id: "drivers", title: pageTitles[pgDrivers], subtitle: "Inspect driver status, publisher and version.", glyph: "", pro: true, impl: newDriversPage(a)}
+	a.pages[pgDisk] = &pageDef{id: "disk", title: pageTitles[pgDisk], subtitle: "Scan a folder to find its largest files and subfolders.", glyph: "", pro: true, impl: newDiskPage(a)}
+	a.pages[pgUsers] = &pageDef{id: "users", title: pageTitles[pgUsers], subtitle: "Inspect resource use by Windows session.", glyph: "\uE716", impl: newUsersTab(a)}
+	a.pages[pgHistory] = &pageDef{id: "history", title: pageTitles[pgHistory], subtitle: "Cumulative CPU time, I/O and network bytes by application.", glyph: "\uE81C", pro: true, impl: newHistoryTab(a)}
+	a.pages[pgDiagnostics] = &pageDef{id: "diagnostics", title: pageTitles[pgDiagnostics], subtitle: "Inspect unresponsive windows and recent crashes.", glyph: "\uE946", pro: true, impl: newDiagnosticsTab(a)}
+	a.pages[pgSettings] = &pageDef{id: "settings", title: pageTitles[pgSettings], subtitle: fmt.Sprintf("gotm %s", version), glyph: "", impl: a.settings}
 
 	a.side = newCanvasView(a.paintSidebar)
 	a.side.bgSide = true
@@ -243,10 +262,10 @@ func Run(version string, store *config.Store, sampler *metrics.Sampler) error {
 		Title:      a.windowTitle(),
 		Font:       decl.Font{Family: uiFamily(), PointSize: 10},
 		Icon:       icon,
-		Background: decl.SolidColorBrush{Color: T.Bg},
+		Background: decl.SolidColorBrush{Color: T.Side},
 		MinSize:    a.minSize(),
 		Size:       initialSize,
-		Layout:     decl.HBox{MarginsZero: true, SpacingZero: true},
+		Layout:     decl.HBox{Margins: decl.Margins{Right: paneMargin}, SpacingZero: true},
 		Children: []decl.Widget{
 			a.side.declare(sideW, 0, sideW, 0, 0),
 			decl.Composite{
@@ -259,6 +278,7 @@ func Run(version string, store *config.Store, sampler *metrics.Sampler) error {
 		},
 	}.Create()
 	debugf("window created, err=%v", err)
+	dialogIcon = icon
 	stallPhase("main window created")
 	if err != nil {
 		return err
@@ -273,14 +293,7 @@ func Run(version string, store *config.Store, sampler *metrics.Sampler) error {
 	allowDark(win.HWND(a.mw.Handle()))
 	titleBar(win.HWND(a.mw.Handle()))
 
-	a.mw.SizeChanged().Attach(func() {
-		w := sidebarWidth(a.mw.ClientBounds().Width)
-		if w != sideW {
-			sideW = w
-			size := walk.Size{Width: w}
-			_ = a.side.cw.SetMinMaxSize(size, size)
-		}
-	})
+	a.mw.SizeChanged().Attach(func() { a.fitWidth(a.mw.ClientBounds().Width) })
 	a.side.attachWheel()
 	a.pages[pgRecorder].impl.(*recorderPage).startBackground()
 	stallPhase("shell initialized")
@@ -721,7 +734,7 @@ func (a *App) elevate() {
 	ReleaseSingleInstance()
 	if err := metrics.RelaunchElevated("--tab " + a.pages[a.cur].id); err != nil {
 		GuardSingleInstance() // UAC cancelled/denied: this instance keeps running
-		walk.MsgBox(a.mw, "Run as administrator",
+		message(a.mw, "Run as administrator",
 			"The elevated copy could not be started (UAC was cancelled or denied).\n\n"+err.Error(),
 			walk.MsgBoxIconWarning)
 		return
@@ -749,11 +762,11 @@ func (a *App) saveConfig(mutate func(*config.Config)) bool {
 	return a.queueSettings(mutate, false)
 }
 func (a *App) errBox(title string, err error) {
-	walk.MsgBox(a.mw, title, err.Error(), walk.MsgBoxIconWarning)
+	message(a.mw, title, sentence(err.Error()), walk.MsgBoxIconWarning)
 }
 
 func (a *App) confirm(title, text string) bool {
-	return walk.MsgBox(a.mw, title, text, walk.MsgBoxYesNo|walk.MsgBoxIconQuestion|walk.MsgBoxDefButton2) == walk.DlgCmdYes
+	return message(a.mw, title, text, walk.MsgBoxYesNo|walk.MsgBoxIconQuestion|walk.MsgBoxDefButton2) == walk.DlgCmdYes
 }
 
 func trimSpace(s string) string {
@@ -790,7 +803,35 @@ func appIcon() *walk.Icon {
 func (a *App) registerRoot(id int, root *walk.Composite) { a.pages[id].root = root }
 
 // pagePadding is the content margin used by every page body.
-var padBody = decl.Margins{Left: 24, Top: 8, Right: 24, Bottom: 10}
+var padBody = decl.Margins{Left: 24, Top: 4, Right: 24, Bottom: 2}
+
+// paneMargin is the strip of navigation surface to the right of the page.
+const paneMargin = 8
+
+// bodyWidth is the width of a page's content.
+func (a *App) bodyWidth() int { return bodyWidthIn(a.mw.ClientBounds().Width) }
+
+func bodyWidthIn(w int) int {
+	return w - sidebarWidth(w) - paneMargin - padBody.Left - padBody.Right
+}
+
+// fitWidth arranges the sidebar and the toolbars of the opened pages for a
+// window whose client area has the given width.
+func (a *App) fitWidth(client int) {
+	side := walk.Size{Width: sidebarWidth(client)}
+	if a.side.cw != nil && a.side.cw.MaxSize() != side {
+		_ = a.side.cw.SetMinMaxSize(side, side)
+	}
+	width := bodyWidthIn(client)
+	for _, p := range a.pages {
+		if g, ok := p.impl.(interface{ fitToolbar(int) }); ok && p.initialized {
+			g.fitToolbar(width)
+		}
+	}
+}
+
+// footHeight is the status bar with the pane's bottom corners above it.
+const footHeight = 42
 
 // initialSize restores the saved window size, clamped so a stale or inflated
 // value can never open a window larger than the screen.
@@ -798,18 +839,27 @@ var padBody = decl.Margins{Left: 24, Top: 8, Right: 24, Bottom: 10}
 // area: 1366x768 at 125% leaves only about 1090x580 units above the taskbar.
 func (a *App) minSize() decl.Size {
 	w, h := 900, 540
-	var wa win.RECT
-	const spiGetWorkArea = 0x0030
-	if r, _, _ := procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&wa)), 0); r != 0 {
-		dpi := screenDPI()
-		if aw := int(wa.Right-wa.Left) * 96 / dpi; aw < w+40 {
+	if aw, ah := workArea(); aw > 0 {
+		if aw < w+40 {
 			w = max(640, aw-40)
 		}
-		if ah := int(wa.Bottom-wa.Top) * 96 / dpi; ah < h+40 {
+		if ah < h+40 {
 			h = max(420, ah-40)
 		}
 	}
 	return decl.Size{Width: w, Height: h}
+}
+
+// workArea is the main screen without the taskbar, in design units; zeros
+// when Windows does not say.
+func workArea() (w, h int) {
+	var wa win.RECT
+	const spiGetWorkArea = 0x0030
+	if r, _, _ := procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&wa)), 0); r == 0 {
+		return 0, 0
+	}
+	dpi := screenDPI()
+	return int(wa.Right-wa.Left) * 96 / dpi, int(wa.Bottom-wa.Top) * 96 / dpi
 }
 
 var procSystemParametersInfo = windows.NewLazySystemDLL("user32.dll").NewProc("SystemParametersInfoW")
@@ -882,8 +932,8 @@ func (a *App) saveWindowState() {
 	}, true)
 }
 
-// watchSystem hooks the main window for two things Walk does not surface:
-// WM_ENDSESSION (sign-out and shutdown must save the window state) and the
+// watchSystem hooks the main window for what Walk does not surface: its least
+// size (see WM_GETMINMAXINFO and WM_WINDOWPOSCHANGING), WM_ENDSESSION (sign-out and shutdown must save the window state) and the
 // system colour / theme change messages (high-contrast mode may have been
 // switched on or off, so the palette is re-applied once Walk has processed
 // the message itself).
@@ -901,6 +951,25 @@ func (a *App) watchSystem() {
 			return 0
 		}
 		switch msg {
+		case win.WM_GETMINMAXINFO:
+			r := win.CallWindowProc(a.prevMainProc, hwnd, msg, wp, lp)
+			if lp != 0 {
+				// Walk also asks for the room the current toolbars take. They
+				// rearrange themselves once the window is narrower, so that
+				// would only keep a widened window from shrinking again.
+				least := a.mw.MinSizePixels()
+				(*win.MINMAXINFO)(ptrFrom(lp)).PtMinTrackSize = win.POINT{X: int32(least.Width), Y: int32(least.Height)}
+			}
+			return r
+		case win.WM_WINDOWPOSCHANGING:
+			// Walk widens a window again that is narrower than its content's
+			// minimum, so that gives way before it narrows.
+			if p := (*win.WINDOWPOS)(ptrFrom(lp)); lp != 0 && p.Flags&win.SWP_NOSIZE == 0 && !win.IsIconic(hwnd) {
+				outer, client := a.mw.SizePixels().Width, a.mw.ClientBoundsPixels().Width
+				if to := max(int(p.Cx), a.mw.MinSizePixels().Width); to < outer && client > 0 {
+					a.fitWidth(a.mw.IntTo96DPI(client - (outer - to)))
+				}
+			}
 		case win.WM_ENDSESSION:
 			if wp != 0 {
 				// The process may be ended as soon as this returns: save, and
@@ -912,7 +981,8 @@ func (a *App) watchSystem() {
 		case win.WM_SYSCOLORCHANGE, win.WM_THEMECHANGED:
 			a.mw.Synchronize(a.retheme)
 		case win.WM_SETTINGCHANGE:
-			if wp == spiSetHighContrast {
+			// "ImmersiveColorSet" announces a change of the light/dark app mode.
+			if wp == spiSetHighContrast || lp != 0 && windows.UTF16PtrToString((*uint16)(ptrFrom(lp))) == "ImmersiveColorSet" {
 				a.mw.Synchronize(a.retheme)
 			}
 		}
@@ -926,13 +996,16 @@ func (a *App) watchSystem() {
 // retheme re-applies the palette after a system colour change. Owner-drawn
 // surfaces read T when they paint; native widgets are told their new colours.
 func (a *App) retheme() {
+	useAppearance(a.cfg)
 	changed := applyTheme()
 	if !changed && !highContrast {
-		return // still gotm's own dark theme: nothing to do
+		return // the same Material scheme: nothing to do
 	}
+	syncNativeMode()
 	hwnd := win.HWND(a.mw.Handle())
+	allowDark(hwnd)
 	titleBar(hwnd)
-	setBackground(a.mw, T.Bg)
+	setBackground(a.mw, T.Side)
 	rethemeChildren(a.mw)
 	recolorTables()
 	procIcons.retheme()
@@ -948,12 +1021,12 @@ func rethemeChildren(c walk.Container) {
 	for i := 0; i < kids.Len(); i++ {
 		switch w := kids.At(i).(type) {
 		case *walk.Composite:
-			setBackground(w, T.Bg)
+			setBackground(w, surfaceOf(w))
 			rethemeChildren(w)
 		case *walk.Label:
 			w.SetTextColor(T.Muted)
 		case *walk.LineEdit:
-			setBackground(w, T.Card)
+			setBackground(w, T.High)
 			w.SetTextColor(T.Text)
 		}
 	}

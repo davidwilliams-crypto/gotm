@@ -8,11 +8,11 @@ import (
 	"unsafe"
 )
 
-// Meridian sets everything in Geist, at weights 400 and 600. Geist is not a
+// gotm sets everything in Geist, at weights 400 and 600. Geist is not a
 // Windows font, so both weights are embedded (internal/ui/fonts, SIL OFL 1.1)
 // and registered for this process only: nothing is installed on the PC and no
 // other program sees them. If Windows refuses a font, the type falls back to
-// Segoe UI, the next family in Meridian's own font stack.
+// Segoe UI.
 
 //go:embed fonts/Geist-Regular.ttf
 var geistRegular []byte

@@ -335,7 +335,7 @@ func TestGraphCacheInvalidatesOnChange(t *testing.T) {
 func TestCanvasRepaintsOnlyWhenPressStateChanges(t *testing.T) {
 	v := newCanvasView(nil)
 	v.keyboard = true
-	v.hits = []hit{{rect{0, 0, 10, 10}, "a"}}
+	v.hits = []hit{{r: rect{0, 0, 10, 10}, id: "a"}}
 	clicked := ""
 	v.onClick = func(id string, _ walk.MouseButton) { clicked = id }
 	expect := func(step string, n int) {

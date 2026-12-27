@@ -35,10 +35,10 @@ func newStartupTab(a *App) *startupTab {
 	g.filterPlaceholder = "Search startup entries"
 	g.onFilter = t.apply
 
-	t.bRefr = newButton("Refresh", "", 110, t.load)
-	t.showMS = newButton("Microsoft tasks", "", 150, func() { t.showMS.set(true, !t.showMS.active); t.apply() })
+	t.bRefr = newButton("Refresh", "", t.load)
+	t.showMS = newButton("Microsoft tasks", "\uE7B3", func() { t.showMS.set(true, !t.showMS.active); t.apply() })
 	t.showMS.toggle = true
-	g.left = []decl.Widget{t.bRefr.widget(), t.showMS.widget()}
+	g.left = []*button{t.bRefr, t.showMS}
 
 	g.model.isChecked = func(row int) bool {
 		if row < 0 || row >= len(g.model.rows) { // every other model accessor clamps

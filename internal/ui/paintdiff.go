@@ -339,7 +339,7 @@ func (d *paintDiff) apply(lv win.HWND, ops []paintOp, bands bool) {
 			continue
 		}
 		rc := win.RECT{Top: op.sub, Left: win.LVIR_BOUNDS}
-		if win.SendMessage(lv, win.LVM_GETSUBITEMRECT, uintptr(op.row), uintptr(unsafe.Pointer(&rc))) != 0 {
+		if sendPtr(lv, win.LVM_GETSUBITEMRECT, uintptr(op.row), uintptr(unsafe.Pointer(&rc))) != 0 {
 			// The cell's bottom edge is the next row's top edge, and the list
 			// view repaints every item its update region touches: without
 			// this, each changed cell also repainted the whole row below it.

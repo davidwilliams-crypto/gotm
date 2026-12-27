@@ -59,7 +59,7 @@ Legend: ✅ implemented · 🟡 partial · ⬜ not yet
 
 | Feature | Status | Source | Keep / Change / Drop |
 |---|---|---|---|
-| Power & Freq sensor tree with live / min / max | ✅ | PDH, `CallNtPowerInformation`, storage IOCTLs | Keep |
+| Power & frequency sensor tree with live / min / max | ✅ | PDH, `CallNtPowerInformation`, storage IOCTLs | Keep |
 | CPU package + per-core power | ✅ | Windows Energy Meter counters (no driver) | Keep |
 | CPU die temperature (Tctl/Tdie) | ✅ | opt-in: AMD Ryzen Master Monitoring SDK (Settings) or LibreHardwareMonitor over loopback; both need a kernel driver, gotm ships none | Keep |
 | Drive temperature + NVMe S.M.A.R.T. | ✅ | `IOCTL_STORAGE_QUERY_PROPERTY` | Keep |
@@ -81,7 +81,7 @@ Legend: ✅ implemented · 🟡 partial · ⬜ not yet
 | Feature | Status | Notes |
 |---|---|---|
 | Native Win32 window (no browser, no server) | ✅ | Walk toolkit; owner-drawn shell, native list views |
-| Dark theme, sidebar navigation, flicker-free refresh | ✅ | back-buffered painting, double-buffered tables |
+| Material 3 dark and light themes with a choice of colour, sidebar navigation, flicker-free refresh | ✅ | back-buffered painting, double-buffered tables |
 | Tray icon with live CPU/RAM tooltip | ✅ | alert balloons |
 | Alerts (metric above N % for S seconds) | ✅ | banner + tray balloon |
 | Run as administrator | ✅ | `ShellExecute runas` (UAC), from the status bar |

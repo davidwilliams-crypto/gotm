@@ -158,10 +158,9 @@ func (t *settingsTab) taskManagerText() (label, note string) {
 	label = "Replace Task Manager"
 	note = "Off. Windows Task Manager opens normally."
 	if s.state.Owned {
-		label = "Restore Windows Task Manager"
 		note = "On for this PC. Task Manager launches open gotm's Processes page."
 		if s.state.Conflict {
-			note = "A launch filter is also configured. Restore removes only gotm's replacement."
+			note = "A launch filter is also configured. Turning this off removes only gotm's replacement."
 		}
 	} else if s.state.Conflict {
 		note = "Another replacement or launch filter is configured. It will be preserved."
@@ -181,7 +180,7 @@ func (t *settingsTab) changeTaskManager() {
 	}
 	a := t.app
 	if !a.host.Elevated {
-		walk.MsgBox(a.mw, "Windows Task Manager",
+		message(a.mw, "Windows Task Manager",
 			"This setting applies to every user. Use “Run as administrator” first, then change it here.", walk.MsgBoxIconInformation)
 		return
 	}

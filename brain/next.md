@@ -1,5 +1,22 @@
 # Next
 
+## Material 3 design (2026-12-26, branch design/material3)
+- [?] Colour engine and schemes (internal/material), dark, light and high contrast (internal/ui/theme.go)
+- [?] Navigation, buttons, cards, tables, headers and search bars
+- [?] Performance, Settings, Disk space and Flight recorder pages
+- [?] Appearance settings: theme and colour, applied live
+- [?] Commit the redesign and the second pass on design/material3
+- [ ] Look it over in the running app, then decide: merge to main and push
+- [?] Toolbars that wrap in narrow windows (internal/ui/grid.go), clearer selected row in light theme
+- [?] Second pass: scroll bars, dialogs, empty states, check marks, disk and GPU facts, share bars, small windows (internal/ui)
+- [?] Connections columns, graph labels, high-contrast dialog buttons (internal/ui)
+- [?] Live switch to light and to System, recording with a chart, 100% scaling (emulated)
+- [?] Protected window messages in gotm's own code (internal/ui/sendptr.go)
+- [?] Rare crash of the UI tests (their message pumps)
+- [ ] Decide: remove the same weakness from the Walk library (also on main, never seen to fail in the app). Two parts: its SendMessage calls with stack variables, and the PeekMessage check in the loop that runs dialogs (arePostedMessagesPending). Needs a fork of github.com/tailscale/walk and win, or a fix sent upstream
+- [ ] Check with Narrator, on a real 100% screen and across screens with different scaling
+- [ ] Sidebar sometimes left empty after another program captures the window with PrintWindow (old version too)
+
 ## 0.9.14 (2026-12-26)
 - [?] Users, App history and Diagnostics pages, network rates, startup impact (internal/ui/insights.go, internal/metrics)
 - [?] Recovery window and launch routing (internal/ui/recovery.go, instance.go, internal/metrics/recovery.go)
@@ -27,8 +44,8 @@
 - [?] Release kit 0.9.11 built (unsigned): dist\release\gotm-0.9.11
 - [?] v0.9.11 tagged and published as a GitHub Release
 - [ ] Run gotm-0.9.11-setup.exe once (install, open, uninstall)
-- [ ] Decide: Meridian light theme following the Windows app mode
-- [ ] Native table headers, search boxes and column rules in Meridian style (owner-draw work)
+- [?] Light theme following the Windows app mode (done in Material 3)
+- [?] Native table headers, search boxes and column rules (done in Material 3)
 - [ ] Decide: sentence-case page names ("Flight recorder", "Installed apps", "Disk space") per Meridian
 - [ ] Rail-card channel bars, the surface-ink emphasis panel, and native menus
 - [ ] Card padding and grid gaps to the Meridian spacing scale (touches the layout tests)

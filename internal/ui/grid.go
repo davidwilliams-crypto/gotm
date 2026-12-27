@@ -11,6 +11,7 @@ import (
 
 	"github.com/tailscale/walk"
 	decl "github.com/tailscale/walk/declarative"
+	"github.com/tailscale/win"
 )
 
 // gridModel is a read-only, sortable table of strings in gotm's dark style.
@@ -388,7 +389,8 @@ type gridPage struct {
 	model  *gridModel
 	cols   []decl.TableViewColumn
 	top    []decl.Widget // widgets placed between the toolbar and the table
-	left   []decl.Widget // buttons placed before the spacer
+	left   []*button     // the page's commands, at the far end of the toolbar
+	bar    toolbar
 	last   string
 
 	filterPlaceholder string
@@ -398,6 +400,7 @@ type gridPage struct {
 	onSelect          func()
 	context           []decl.MenuItem
 	activate          func()
+	empty             func() emptyNote // what an empty table says
 }
 
 func newGridPage(a *App, id int, cols []decl.TableViewColumn, numeric ...int) *gridPage {
@@ -415,17 +418,11 @@ func newGridPage(a *App, id int, cols []decl.TableViewColumn, numeric ...int) *g
 }
 
 func (g *gridPage) build() decl.Widget {
-	bar := append([]decl.Widget{}, g.left...)
-	bar = append(bar, decl.HSpacer{})
-	filterBar := tableFilter(&g.filter, g.filterPlaceholder, g.filterPlaceholder, g.onFilter)
-	filterBar = append(filterBar, decl.HSpacer{})
-	kids := []decl.Widget{
-		commandRow(bar),
-		commandRow(filterBar),
-	}
+	g.bar.search = searchWidthFor(g.filterPlaceholder)
+	kids := g.bar.build(searchBar(&g.filter, g.filterPlaceholder, g.onFilter), g.left)
 	kids = append(kids, g.top...)
 	kids = append(kids,
-		decl.TableView{
+		tableCard(decl.TableView{
 			AssignTo:         &g.tv,
 			StretchFactor:    bodyStretch,
 			Model:            g.model,
@@ -444,7 +441,7 @@ func (g *gridPage) build() decl.Widget {
 				}
 				g.model.repaintAsync() // the previous and the new selected row
 			},
-		},
+		}),
 		decl.Label{AssignTo: &g.status, TextColor: T.Muted, EllipsisMode: decl.EllipsisEnd},
 	)
 	return decl.Composite{
@@ -460,60 +457,38 @@ func (g *gridPage) build() decl.Widget {
 				Layout:        decl.VBox{Margins: padBody, Spacing: 10},
 				Children:      kids,
 			},
-			g.app.foots[g.id].declare(0, 32, 0, 32, 0),
+			g.app.foots[g.id].declare(0, footHeight, 0, footHeight, 0),
 		},
 	}
 }
 
 func (g *gridPage) init() {
 	g.app.registerRoot(g.id, g.root)
+	g.fitToolbar(g.app.bodyWidth())
 	g.model.tv = g.tv
 	g.model.noSort = g.noSort
 	g.tv.SetRestoringCurrentItemOnReset(false)
 	styleTable(g.tv)
 	nameTable(g.tv, g.app.pages[g.id].title+" table")
 	g.model.ready = true
+	emptyOf[g.tv.Handle()] = func() emptyNote {
+		if q := strings.TrimSpace(g.filter.Text()); q != "" {
+			return noMatches(q)
+		}
+		if g.empty != nil {
+			return g.empty()
+		}
+		return emptyNote{}
+	}
 	onFullRepaint(g.tv, g.model.markPainted)
-	searchCue(g.filter, g.filterPlaceholder+"  (Ctrl+F)", g.tv)
+	searchCue(g.filter, g.filterPlaceholder+searchKey, g.tv)
 }
 
 // syncPaint records the table's visible rows as painted when its page is
 // revealed: the exposure repaints the whole list (paintDiff.markPainted).
 func (g *gridPage) syncPaint() { g.model.markPainted() }
 
-func commandRow(children []decl.Widget) decl.Composite {
-	return decl.Composite{
-		Background: decl.SolidColorBrush{Color: T.Bg},
-		Layout:     decl.HBox{MarginsZero: true, Spacing: 5},
-		MinSize:    decl.Size{Height: 34},
-		MaxSize:    decl.Size{Height: 34},
-		Children:   children,
-	}
-}
-
-// Keep the native edit for keyboard editing and assistive technology. Clear
-// is independently focusable while there is text, including a whitespace query.
-func tableFilter(edit **walk.LineEdit, cue, name string, changed func()) []decl.Widget {
-	clear := newButton("Clear", "\uE894", 80, func() {
-		_ = (*edit).SetFocus()
-		_ = (*edit).SetText("")
-	})
-	clear.enabled, clear.tip = false, "Clear search (Esc)"
-	return []decl.Widget{
-		decl.LineEdit{
-			AssignTo: edit, CueBanner: cue + "  (Ctrl+F)",
-			MinSize: decl.Size{Width: 116, Height: 26}, MaxSize: decl.Size{Width: 306, Height: 26},
-			Accessibility: decl.Accessibility{Name: name, Accelerator: "Ctrl+F", Description: "Type to filter. Escape clears the search. Down moves to the results."},
-			Background:    decl.SolidColorBrush{Color: T.Card}, TextColor: T.Text,
-			OnTextChanged: func() {
-				clear.set((*edit).Text() != "", false)
-				if changed != nil {
-					changed()
-				}
-			},
-		}, clear.widget(),
-	}
-}
+func (g *gridPage) fitToolbar(width int) { g.bar.fit(width) }
 
 func (g *gridPage) searchBox() *walk.LineEdit { return g.filter }
 func (g *gridPage) focusTarget() walk.Window  { return g.tv }
@@ -536,12 +511,17 @@ func (g *gridPage) setStatus(s string) {
 	if s != g.last {
 		g.last = s
 		_ = g.status.SetText(s)
+		if g.tv != nil && len(g.model.rows) == 0 { // its note may have changed too
+			for _, lv := range listViews(g.tv) {
+				win.InvalidateRect(lv, nil, true)
+			}
+		}
 	}
 }
 
 func (g *gridPage) setResultStatus(s string) {
 	if len(g.model.rows) == 0 && g.filterText() != "" {
-		s = "No matches. Press Esc to clear the search.  " + s
+		s = "No matches · " + s
 	}
 	g.setStatus(s)
 }

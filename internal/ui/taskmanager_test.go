@@ -61,19 +61,19 @@ func TestTaskManagerSettingReportsRestoreAndConflict(t *testing.T) {
 	tab := newSettingsTab(&App{})
 	tab.app.host.Elevated = true
 	tab.taskManager.state = taskmanager.State{Owned: true}
-	label, _ := tab.taskManagerText()
-	if label != "Restore Windows Task Manager" {
-		t.Fatalf("owned replacement offers %q", label)
+	label, note := tab.taskManagerText()
+	if label != "Replace Task Manager" || !strings.HasPrefix(note, "On") {
+		t.Fatalf("owned replacement reads %q, %q", label, note)
 	}
 	tab.taskManager.state = taskmanager.State{Owned: true, Conflict: true}
-	label, note := tab.taskManagerText()
-	if label != "Restore Windows Task Manager" || !strings.Contains(note, "launch filter") {
+	label, note = tab.taskManagerText()
+	if label != "Replace Task Manager" || !strings.Contains(note, "launch filter") {
 		t.Fatalf("owned replacement with an active filter hides its conflict: %q, %q", label, note)
 	}
 	tab.taskManager.state = taskmanager.State{Conflict: true}
 	label, note = tab.taskManagerText()
-	if label == "Restore Windows Task Manager" || note == "" {
-		t.Fatalf("foreign replacement offers restore or no explanation: %q, %q", label, note)
+	if strings.HasPrefix(note, "On") || !strings.Contains(note, "preserved") {
+		t.Fatalf("foreign replacement reads as gotm's own or has no explanation: %q, %q", label, note)
 	}
 	tab.taskManager.busy = true
 	label, _ = tab.taskManagerText()
@@ -105,11 +105,11 @@ func TestTaskManagerSettingIsAccessibleAndKeyboardReachable(t *testing.T) {
 		found := false
 		for _, item := range tab.v.items {
 			if item.id == "taskmanager" {
-				found = item.ctl == ctlCheckBox && item.name == "Restore Windows Task Manager" && item.selected && item.action
+				found = item.ctl == ctlCheckBox && item.name == "Replace Task Manager" && item.selected && item.action
 			}
 		}
 		if !found {
-			t.Error("replacement control is missing its accessible restore action")
+			t.Error("replacement control is missing its accessible switch")
 		}
 		tab.viewH = 400
 		tab.v.keyHit = "recdisk"

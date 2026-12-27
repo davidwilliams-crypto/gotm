@@ -61,10 +61,10 @@ func pumpNativeUntil(t *testing.T, ready func() bool) {
 	t.Helper()
 	until := time.Now().Add(5 * time.Second)
 	for !ready() {
-		var msg win.MSG
-		if win.PeekMessage(&msg, 0, 0, 0, win.PM_REMOVE) {
-			win.TranslateMessage(&msg)
-			win.DispatchMessage(&msg)
+		msg := &pumpMsg
+		if win.PeekMessage(msg, 0, 0, 0, win.PM_REMOVE) {
+			win.TranslateMessage(msg)
+			win.DispatchMessage(msg)
 		} else {
 			time.Sleep(time.Millisecond)
 		}
@@ -246,5 +246,59 @@ func TestDirectTableStartupBuildsShellBeforeTable(t *testing.T) {
 			t.Fatal("direct table launch blocked on native controls")
 		}
 		a.cancelPageBuild()
+	})
+}
+
+// Both ends of a connection matter equally: their columns share the spare
+// width, and the process that owns it stays in view in a 1000 pixel window.
+func TestConnectionEndpointsShareTheWidth(t *testing.T) {
+	runNativeTest(t, func() {
+		mw, e := walk.NewMainWindow()
+		if e != nil {
+			panic(e)
+		}
+		defer mw.Dispose()
+		if e = mw.SetLayout(walk.NewVBoxLayout()); e != nil {
+			panic(e)
+		}
+		a := navigationTestApp(mw)
+		p := newConnsPage(a)
+		before := len(styledTables)
+		defer func() {
+			for _, tv := range styledTables[before:] {
+				delete(lvCache, tv)
+			}
+			styledTables = styledTables[:before]
+		}()
+		a.pages[pgConnections] = &pageDef{title: "Connections", impl: p}
+		if e = a.pageWidget(pgConnections).Create(decl.NewBuilder(a.right)); e != nil {
+			panic(e)
+		}
+		p.init()
+		win.ShowWindow(mw.Handle(), win.SW_SHOWNOACTIVATE)
+		dpi := p.tv.DPI()
+		for _, width := range []int{724, 1000, 1500} {
+			win.SetWindowPos(p.tv.Handle(), 0, 0, 0, int32(width*dpi/96), int32(300*dpi/96), win.SWP_NOZORDER|win.SWP_NOACTIVATE)
+			fillLastColumn(p.tv)
+			shown := false
+			for _, lv := range listViews(p.tv) {
+				if !win.IsWindowVisible(lv) || win.SendMessage(lv, win.LVM_GETCOLUMNWIDTH, 1, 0) == 0 {
+					continue // the unused half for frozen columns
+				}
+				shown = true
+				var w [7]int
+				total := 0
+				for i := range w {
+					w[i] = int(win.SendMessage(lv, win.LVM_GETCOLUMNWIDTH, uintptr(i), 0))
+					total += w[i]
+				}
+				if w[1] != w[2] || total > width*dpi/96 || total < width*dpi/96-40*dpi/96 {
+					t.Errorf("table of %d: columns %v add up to %d of %d", width, w, total, width*dpi/96)
+				}
+			}
+			if !shown {
+				t.Errorf("no visible list view to measure") // no Fatal: the native goroutine is shared
+			}
+		}
 	})
 }

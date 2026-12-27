@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// SensorRow is one line of the Power & Freq sensor tree.
+// SensorRow is one line of the Power & frequency sensor tree.
 type SensorRow struct {
 	ID    string
 	Name  string
@@ -160,7 +160,7 @@ func (h *SensorHub) Drives() []DriveHealth {
 	return append([]DriveHealth(nil), h.drives...)
 }
 
-// SetDetailWanted says whether the Power & Freq page is on screen. At start
+// SetDetailWanted says whether the Power & frequency page is on screen. At start
 // only drive names are read (one descriptor query per drive); temperatures
 // and SMART are read only while the page is wanted: polling every drive every
 // 15 s keeps disks and NVMe out of low-power states.
@@ -385,7 +385,7 @@ func (c *sensorFmt) format(v, mn, mx float64, f fmtFn) (string, string, string) 
 }
 
 // Update tracks every numeric sensor's minimum and maximum for one snapshot
-// and returns the labelled tree. While the Power & Freq page is hidden only
+// and returns the labelled tree. While the Power & frequency page is hidden only
 // the tracking runs (on cached IDs); the tree returned is the last one built,
 // refreshed every sensorRowsRefresh. The page's first sample once shown gets
 // a freshly built tree.

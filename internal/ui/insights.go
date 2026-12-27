@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,7 +34,7 @@ func newUsersTab(a *App) *usersTab {
 	g.filterPlaceholder = "Search users or sessions"
 	g.onFilter = t.apply
 	g.activate = t.tasks
-	g.left = []decl.Widget{newButton("Show processes", "\uE9F5", 155, t.tasks).widget(), newButton("Refresh", "\uE72C", 100, t.reload).widget()}
+	g.left = []*button{newButton("Show processes", "\uE9F5", t.tasks), newButton("Refresh", "\uE72C", t.reload)}
 	return t
 }
 
@@ -149,22 +150,23 @@ func newHistoryTab(a *App) *historyTab {
 	t := &historyTab{gridPage: g, days: 30}
 	g.model.keyCol = 9
 	g.model.sortCol, g.model.sortDesc = 1, true
-	g.filterPlaceholder = "Search application history"
+	g.filterPlaceholder = "Search app history"
 	g.onFilter = t.reload
-	t.persist = newButton("Save 30 days", "\uE74E", 144, func() {
-		if !a.cfg.HistoryDisk && !a.confirm("Save app history", "Save application names, executable paths and observed usage totals for up to 30 days in your GOTM settings folder?") {
+	t.persist = newButton("Save history", "\uE74E", func() {
+		if !a.cfg.HistoryDisk && !a.confirm("Save app history", "Save application names, executable paths and observed usage totals for up to 30 days in your gotm settings folder?") {
 			return
 		}
 		a.saveConfig(func(c *configT) { c.HistoryDisk = !c.HistoryDisk })
 	})
 	t.persist.toggle = true
+	t.persist.tip = "Keep up to 30 days of totals on this PC"
 	t.persist.active = a.cfg.HistoryDisk
-	t.period = newButton("30 days", "\uE787", 130, func() {
+	t.period = newButton("Last 30 days", "\uE70D", func() {
 		var items []menuItem
 		for _, option := range []struct {
 			days  int
 			label string
-		}{{1, "Today (UTC)"}, {7, "7 days"}, {30, "30 days"}} {
+		}{{1, "Today (UTC)"}, {7, "Last 7 days"}, {30, "Last 30 days"}} {
 			items = append(items, menuItem{text: option.label, checked: t.days == option.days, do: func() {
 				t.days = option.days
 				t.period.setText(option.label)
@@ -173,12 +175,14 @@ func newHistoryTab(a *App) *historyTab {
 		}
 		popupMenu(t.period.v.cw, items)
 	})
-	g.left = []decl.Widget{t.period.widget(), t.persist.widget(), newButton("Clear history", "\uE74D", 140, func() {
+	t.period.alone = "\uE787"
+	t.period.glyphRight, t.period.also, t.period.tip = true, []string{"Last 30 days", "Last 7 days", "Today (UTC)"}, "Choose the period to add up"
+	g.left = []*button{t.period, t.persist, newButton("Clear history", "\uE74D", func() {
 		if a.confirm("Clear app history", "Remove all collected application totals, including saved history?") {
 			a.history.Reset()
 			t.reload()
 		}
-	}).widget()}
+	})}
 	return t
 }
 
@@ -230,9 +234,9 @@ func (t *historyTab) reload() {
 	if !t.model.update(rows) {
 		t.model.set(rows)
 	}
-	status := "Observed while GOTM runs · Saving off · Unavailable intervals excluded"
+	status := "Observed while gotm runs · Saving off · Unavailable intervals excluded"
 	if t.app.cfg.HistoryDisk {
-		status = "Observed while GOTM runs · Saving on · Unavailable intervals excluded"
+		status = "Observed while gotm runs · Saving on · Unavailable intervals excluded"
 	}
 	if err != nil {
 		status = "History · " + err.Error()
@@ -246,6 +250,7 @@ type diagnosticsTab struct {
 	err      error
 	busy     bool
 	last     time.Time
+	bWait    *button
 }
 
 func newDiagnosticsTab(a *App) *diagnosticsTab {
@@ -258,8 +263,17 @@ func newDiagnosticsTab(a *App) *diagnosticsTab {
 	g.filterPlaceholder = "Search hangs, crashes or modules"
 	g.activate = t.inspect
 	g.context = []decl.MenuItem{decl.Action{Text: "Analyze wait chain…", OnTriggered: t.inspect}}
-	g.left = []decl.Widget{newButton("Refresh", "\uE72C", 100, t.reload).widget(), newButton("Analyze wait chain", "\uE9D9", 184, t.inspect).widget()}
+	t.bWait = newButton("Analyze wait chain", "\uE9D9", t.inspect)
+	t.bWait.enabled, t.bWait.tip = false, "Show what an app that is not responding is waiting for"
+	g.onSelect = t.syncButtons
+	g.left = []*button{newButton("Refresh", "\uE72C", t.reload), t.bWait}
 	return t
+}
+
+// syncButtons offers the wait chain only for a program that hangs right now.
+func (t *diagnosticsTab) syncButtons() {
+	row := t.model.selectedRow()
+	t.bWait.set(len(row) > 6 && row[0] == "Now", false)
 }
 
 func (t *diagnosticsTab) shown() { t.syncPaint(); t.reload() }
@@ -303,7 +317,7 @@ func (t *diagnosticsTab) apply() {
 		}
 	}
 	for i, e := range t.failures {
-		row := []string{e.When, e.Kind, e.Name, e.Module, e.Code, e.Path, fmt.Sprintf("%s-%d", e.When, i)}
+		row := []string{e.When, e.Kind, e.Name, e.Module, exceptionCode(e.Code), plainPath(e.Path), fmt.Sprintf("%s-%d", e.When, i)}
 		if matchesAny(q, row[:6]...) {
 			rows = append(rows, row)
 		}
@@ -311,6 +325,7 @@ func (t *diagnosticsTab) apply() {
 	if !t.model.update(rows) {
 		t.model.set(rows)
 	}
+	t.syncButtons()
 	status := "Visible windows on this desktop · Latest 100 application errors and hangs"
 	if t.busy {
 		status = "Reading Windows Application log…"
@@ -319,3 +334,14 @@ func (t *diagnosticsTab) apply() {
 	}
 	t.setResultStatus(status)
 }
+
+// exceptionCode writes a code from the event log, "c0000409", the usual way.
+func exceptionCode(s string) string {
+	if n, err := strconv.ParseUint(s, 16, 32); err == nil {
+		return fmt.Sprintf("0x%08X", n)
+	}
+	return s
+}
+
+// plainPath drops the prefix by which some programs ask for a literal path.
+func plainPath(s string) string { return strings.TrimPrefix(s, `\\?\`) }

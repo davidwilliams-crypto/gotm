@@ -75,7 +75,7 @@ func main() {
 	}
 	if err := runPrimary(); err != nil {
 		ui.ReleaseSingleInstance()
-		msg, _ := windows.UTF16PtrFromString("GOTM could not start. Opening recovery.\n\n" + err.Error())
+		msg, _ := windows.UTF16PtrFromString("gotm could not start. Opening recovery.\n\n" + err.Error())
 		_, _ = windows.MessageBox(0, msg, nil, windows.MB_ICONERROR)
 		runRecovery()
 	}
@@ -99,7 +99,7 @@ func runPrimary() error {
 
 func runRecovery() {
 	if err := ui.RunRecovery(); err != nil {
-		msg, _ := windows.UTF16PtrFromString("GOTM recovery could not start. " + err.Error())
+		msg, _ := windows.UTF16PtrFromString("gotm recovery could not start. " + err.Error())
 		_, _ = windows.MessageBox(0, msg, nil, windows.MB_ICONERROR)
 	}
 }
