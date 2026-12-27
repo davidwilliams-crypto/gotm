@@ -63,3 +63,4 @@
 2026-12-26 — Scroll bars, dialogs and check marks are painted by gotm, except in high contrast and in the recovery window. **Why:** Windows draws them light or in the wrong colours on a themed page, while those two modes must stay as plain and dependable as possible.
 2026-12-26 — Window messages that carry the address of a Go variable must use `sendPtr`. **Why:** a window procedure written in Go can move the stack during the message, and Windows then writes to freed memory.
 2026-12-26 — Page names use sentence case ("Disk space", "Power & frequency"). **Why:** Material writes labels that way, and the names had been mixed.
+2026-12-26 — 0.9.14 is published unsigned, with a notice in the release notes and the user guide, although `build.ps1 -Release` asks for a signature. **Why:** the user asked to publish now, the Azure signing account is not set up, and every earlier release was unsigned too.

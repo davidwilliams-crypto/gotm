@@ -25,7 +25,8 @@
 - [?] Preview/release build modes and kit checks (build.ps1, tools/test-*.ps1, tools/setup/kit_test.go)
 - [?] Committed and merged to main
 - [?] Push main to GitHub
-- [ ] Decide: publish 0.9.14 (`-Release` now needs a signing identity; see the Azure item below)
+- [?] Publish 0.9.14 on GitHub (unsigned; tag v0.9.14 on fad6307)
+- [ ] Sign the next release (needs the Azure item below; then `build.ps1 -Release -TrustedSigning`)
 - [ ] Not covered yet: clean-machine install, live uninstall, Explorer restart, full Narrator pass, mixed DPI, live UDP/IPv6 attribution
 - [ ] Decide on the three layouts in docs/interface-mockups.html
 
